@@ -2,14 +2,14 @@
 
 // browser_other.go 使用系统URL打开程序，不拼接Shell命令；子进程异步回收。
 // 无图形环境或打开程序缺失时由启动入口显示手动链接。见 docs/client-launch-media.md。
-package main
+package browser
 
 import (
 	"os/exec"
 	"runtime"
 )
 
-func openBrowser(target string) error {
+func Open(target string) error {
 	program := "xdg-open"
 	if runtime.GOOS == "darwin" {
 		program = "open"

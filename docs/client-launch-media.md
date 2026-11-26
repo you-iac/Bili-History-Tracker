@@ -14,7 +14,9 @@ go run ./agent/cmd/agent -open-browser=false
 
 自动化测试、无图形环境和远程终端也使用此参数。Agent仍只允许回环监听；每次启动生成的连接密钥、HttpOnly会话、Host/Origin、写操作CSRF检查继续保留。自动打开改变使用方式，不开放匿名本地API；密钥保留在URL片段中，不进入服务器请求路径，也不发送给远程8182或图片CDN。
 
-入口见 [main.go](../client/agent/cmd/agent/main.go)、[startup.go](../client/agent/cmd/agent/startup.go)、[Windows打开器](../client/agent/cmd/agent/browser_windows.go) 和 [其他系统打开器](../client/agent/cmd/agent/browser_other.go)。Windows使用系统 `ShellExecuteW` 的默认URL处理及COM初始化，返回值处理参考 [微软文档](https://learn.microsoft.com/en-us/windows/win32/api/shellapi/nf-shellapi-shellexecutew)。
+入口见 [main.go](../client/agent/cmd/agent/main.go)、[startup.go](../client/agent/cmd/agent/startup.go)、[Windows打开器](../client/agent/internal/browser/browser_windows.go) 和 [其他系统打开器](../client/agent/internal/browser/browser_other.go)。Windows使用系统 `ShellExecuteW` 的默认URL处理及COM初始化，返回值处理参考 [微软文档](https://learn.microsoft.com/en-us/windows/win32/api/shellapi/nf-shellapi-shellexecutew)。
+
+Windows 新增 [托盘发行入口](client-windows-tray.md)，与控制台复用 [共享应用层](../client/agent/internal/app/runtime.go)。发行 exe 无控制台，启动和再次运行都由现有实例打开认证网页，关闭网页后继续后台工作；用户目录、日志、单实例和退出收尾见对应技术说明。普通控制台的手动链接回退仍保留。
 
 ## 图片数据链路
 

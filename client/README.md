@@ -30,9 +30,19 @@ go build -o bin/agent.exe ./agent/cmd/agent
 
 ## 未来技术路线：C++ + Qt
 
+Windows 托盘入口已在现有 Go + 浏览器方案上实现，使用方式见下方“Windows 单文件托盘入口”和 [托盘技术说明](../docs/client-windows-tray.md)；它与本节的一体化窗口重构是独立交付。
+
 已确定未来将客户端重构为 **C++ + Qt 一体化桌面应用**，界面与本地业务在应用内协作，日常使用无需启动浏览器。Qt Widgets 与 Qt Quick/QML 的选择、目标平台和具体构建版本在原型阶段确认；当前尚未开始迁移。
 
 首个替换版本以现有关注、服务器数据接入和 Cookie投稿扫描能力对等为验收基线，并提供旧关注/配置导入、任务生命周期及失败回滚。现有 Go + 浏览器实现继续保留至 Qt 版本验收通过；服务器仍使用现有 Go 服务和 API，私人数据管理及未来云盘的归属不变。下载与云盘等扩展按产品计划另行交付，详细步骤见 [Qt 重构计划](../PLANs/2026-11-15-qt-client.md)。
+
+## Windows 单文件托盘入口
+
+在仓库根目录执行 `powershell.exe -ExecutionPolicy Bypass -File .\client\build-windows.ps1`，生成 `client/bin/windows-amd64/BiliHistoryTracker.exe`。运行端只需这个 exe；双击自动打开网页并常驻右下角托盘，关闭网页后继续后台工作，通过托盘“退出”结束。
+
+桌面数据默认位于 `%LOCALAPPDATA%\BiliHistoryTracker\data`，日志位于同级 `logs`，移动程序不会换一份数据。接续旧数据使用 `-data '原数据目录绝对路径'`；控制台入口的默认 `data` 目录行为保留。首次桌面启动会提示目录与退出方式，不自动搬走或合并旧文件。
+
+重复运行唤醒已有桌面实例；显式指定不同目录或端口时提示参数未应用。托盘提供打开客户端、数据目录、日志目录、复制连接链接和退出。构建、状态占用、退出预算与验证范围见 [Windows 托盘说明](../docs/client-windows-tray.md)，实施记录见 [计划](../PLANs/2026-11-26-windows-tray.md)。
 
 ## 目录与文档约定
 
