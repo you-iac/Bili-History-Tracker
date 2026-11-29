@@ -32,7 +32,7 @@ func TestOverviewNegotiationAndReadOnly(t *testing.T) {
 			t.Fatal("stored title not escaped", w.Body.String())
 		}
 	}
-	for _, path := range []string{"/api/overview", "/?rank=growth", "/?issue=collection", "/?issue=stale"} {
+	for _, path := range []string{"/api/overview", "/?rank=growth", "/?issue=collection", "/?issue=stale", "/public/sections/creators?rank=growth", "/public/sections/updates?updates_page=2", "/public/sections/availability?issue=collection", "/view/creator/12345", "/view/video/BV17x411w7KC", "/api/detail/creator/12345/saved", "/api/detail/video/BV17x411w7KC/versions", "/api/detail/video/BV17x411w7KC/snapshot?seq=2"} {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
 		if w.Code != 200 {
@@ -75,8 +75,8 @@ func TestOverviewAssetsDoNotConsumeDataQuota(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatal(w.Code, w.Body.String())
 	}
-	paths := regexp.MustCompile(`/public-assets/[a-f0-9]+-overview\.(?:css|js)`).FindAllString(w.Body.String(), -1)
-	if len(paths) != 2 {
+	paths := regexp.MustCompile(`/public-assets/[a-f0-9]+-(?:overview\.(?:css|js)|navigation\.js)`).FindAllString(w.Body.String(), -1)
+	if len(paths) != 3 {
 		t.Fatal(paths)
 	}
 	for _, path := range paths {

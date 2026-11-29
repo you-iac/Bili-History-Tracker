@@ -1,4 +1,4 @@
-// Package publicview 提供独立的公开只读总览，复用 storage 的查询、聚合和状态筛选。
+// Package publicview 提供独立的公开只读总览和详情，复用 storage 的查询、聚合和状态筛选。
 // 只接收 Reader，不依赖 admin、tracker、discovery 或写接口；浏览不请求上游或改变跟踪。
 // 模块职责、缓存与公开字段见 docs/public-overview.md，导航见 docs/architecture.md。
 package publicview
@@ -36,6 +36,10 @@ type cacheEntry struct {
 	data    pageData
 	expires time.Time
 }
+type cacheKey struct {
+	Query   query
+	Section string
+}
 type flight struct {
 	done chan struct{}
 	data pageData
@@ -48,16 +52,17 @@ type asset struct {
 
 // Server 可并发使用；缓存有容量和有效期上限，所有数据加载共用一个读取门。
 type Server struct {
-	reader    Reader
-	platform  string
-	templates *template.Template
-	assets    map[string]asset
-	css, js   string
-	mu        sync.Mutex
-	cache     map[query]cacheEntry
-	flights   map[query]*flight
-	readGate  chan struct{}
-	now       func() time.Time
+	reader                Reader
+	platform              string
+	templates             *template.Template
+	assets                map[string]asset
+	css, js, navigationJS string
+	detailCSS, detailJS   string
+	mu                    sync.Mutex
+	cache                 map[cacheKey]cacheEntry
+	flights               map[cacheKey]*flight
+	readGate              chan struct{}
+	now                   func() time.Time
 }
 
 // New 创建指定平台的公开页；reader 与平台不可为空，模板或嵌入资源无效时返回错误。
@@ -69,8 +74,8 @@ func New(reader Reader, platform string) (*Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse public overview: %w", err)
 	}
-	s := &Server{reader: reader, platform: platform, templates: templates, assets: map[string]asset{}, cache: map[query]cacheEntry{}, flights: map[query]*flight{}, readGate: make(chan struct{}, 1), now: time.Now}
-	for _, input := range []struct{ file, kind string }{{"overview.css", "text/css; charset=utf-8"}, {"overview.js", "text/javascript; charset=utf-8"}} {
+	s := &Server{reader: reader, platform: platform, templates: templates, assets: map[string]asset{}, cache: map[cacheKey]cacheEntry{}, flights: map[cacheKey]*flight{}, readGate: make(chan struct{}, 1), now: time.Now}
+	for _, input := range []struct{ file, kind string }{{"overview.css", "text/css; charset=utf-8"}, {"overview.js", "text/javascript; charset=utf-8"}, {"navigation.js", "text/javascript; charset=utf-8"}} {
 		data, err := files.ReadFile("assets/" + input.file)
 		if err != nil {
 			return nil, err
@@ -80,14 +85,19 @@ func New(reader Reader, platform string) (*Server, error) {
 		s.assets[path] = asset{data: data, contentType: input.kind}
 		if input.file == "overview.css" {
 			s.css = path
-		} else {
+		} else if input.file == "overview.js" {
 			s.js = path
+		} else {
+			s.navigationJS = path
 		}
+	}
+	if err := s.detailAssets(); err != nil {
+		return nil, err
 	}
 	return s, nil
 }
 
-// IsAsset 仅识别本模块的两个完整资源名，不提供目录浏览或任意文件服务。
+// IsAsset 仅识别本模块带内容摘要的完整资源名，不提供目录浏览或任意文件服务。
 func (s *Server) IsAsset(path string) bool { _, ok := s.assets[path]; return ok }
 
 // ServeAsset 仅接受 GET/HEAD，不读取数据库；名称带内容摘要，可长期缓存。
@@ -136,7 +146,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			data = pageData{Error: "暂时无法读取公开记录，请稍后刷新。"}
 		}
 	}
-	data.CSS, data.JS = s.css, s.js
+	data = decorate(data, q)
+	data.CSS, data.JS, data.NavigationJS = s.css, s.js, s.navigationJS
 	var output bytes.Buffer
 	if err = s.templates.ExecuteTemplate(&output, "overview", data); err != nil {
 		http.Error(w, "页面暂时无法显示。", 500)
@@ -146,7 +157,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "no-referrer")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; script-src 'self'; img-src https://hdslb.com https://*.hdslb.com https://biliimg.com https://*.biliimg.com; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; connect-src 'self'; style-src 'self'; script-src 'self'; img-src https://hdslb.com https://*.hdslb.com https://biliimg.com https://*.biliimg.com; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
 	if status == 503 {
 		w.Header().Set("Retry-After", "2")
 	}
@@ -157,30 +168,46 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) load(ctx context.Context, q query) (pageData, error) {
-	s.mu.Lock()
-	if entry, ok := s.cache[q]; ok && s.now().Before(entry.expires) {
-		s.mu.Unlock()
-		return entry.data, nil
-	}
-	if pending := s.flights[q]; pending != nil {
+	return s.loadSection(ctx, q, "")
+}
+
+func (s *Server) loadSection(ctx context.Context, q query, section string) (pageData, error) {
+	key := cacheKey{Query: sectionQuery(q, section), Section: section}
+	for {
+		s.mu.Lock()
+		if entry, ok := s.cache[key]; ok && s.now().Before(entry.expires) {
+			s.mu.Unlock()
+			return entry.data, nil
+		}
+		pending := s.flights[key]
+		if pending == nil {
+			break
+		} // 保持锁，下面登记新的合并读取。
 		s.mu.Unlock()
 		select {
 		case <-ctx.Done():
 			return pageData{}, ctx.Err()
 		case <-pending.done:
+			// 旧请求的取消不能传染给仍有效的新请求；用本请求的剩余预算重试。
+			if ctx.Err() == nil && (errors.Is(pending.err, context.Canceled) || errors.Is(pending.err, context.DeadlineExceeded)) {
+				continue
+			}
 			return pending.data, pending.err
 		}
 	}
 	pending := &flight{done: make(chan struct{})}
-	s.flights[q] = pending
+	s.flights[key] = pending
 	s.mu.Unlock()
 	var data pageData
 	var err error
 	select {
 	case s.readGate <- struct{}{}:
-		data, err = s.read(ctx, q, s.now())
+		data, err = s.readSection(ctx, key.Query, section, s.now())
 		<-s.readGate
 	case <-ctx.Done():
+		err = ctx.Err()
+	}
+	if err != nil && ctx.Err() != nil {
 		err = ctx.Err()
 	}
 	s.mu.Lock()
@@ -192,7 +219,7 @@ func (s *Server) load(ctx context.Context, q query) (pageData, error) {
 			}
 		}
 		if len(s.cache) >= cacheCapacity {
-			var oldest query
+			var oldest cacheKey
 			var expiry time.Time
 			for key, entry := range s.cache {
 				if expiry.IsZero() || entry.expires.Before(expiry) {
@@ -201,10 +228,10 @@ func (s *Server) load(ctx context.Context, q query) (pageData, error) {
 			}
 			delete(s.cache, oldest)
 		}
-		s.cache[q] = cacheEntry{data: data, expires: now.Add(cacheTTL)}
+		s.cache[key] = cacheEntry{data: data, expires: now.Add(cacheTTL)}
 	}
 	pending.data, pending.err = data, err
-	delete(s.flights, q)
+	delete(s.flights, key)
 	close(pending.done)
 	s.mu.Unlock()
 	return data, err

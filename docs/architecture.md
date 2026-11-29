@@ -14,7 +14,13 @@
 
 ## 模块导航与维护约定
 
+公开只读详情使用 [details.go](../backend/internal/publicview/details.go) 的 `ServeDetail` 和 [detail.mjs](../backend/internal/publicview/assets/detail.mjs)，复用 [Agent纯展示资源](../client/frontend/assets.go) 的 `ReadOnlyFiles`，数据仍走既有 storage 只读接口。路由、资源依赖和导航性能证据见 [详情设计](public-details.md)，回归见 [外壳与共享资源](../backend/internal/publicview/details_test.go)、[只读请求](../backend/internal/publicview/detail_test.mjs)。
+
+公开只读详情使用 [details.go](../backend/internal/publicview/details.go) 的 `ServeDetail` 和 [detail.mjs](../backend/internal/publicview/assets/detail.mjs)，复用 [Agent纯展示资源](../client/frontend/assets.go) 的 `ReadOnlyFiles`，数据仍走既有 storage 只读接口。路由、资源依赖和导航性能证据见 [详情设计](public-details.md)，回归见 [外壳与共享资源](../backend/internal/publicview/details_test.go)、[只读请求](../backend/internal/publicview/detail_test.mjs)。
+
 8181 根路径现在由独立 `publicview` 提供公开只读总览；页面只接受 storage 读取接口，后台仍由 admin 管理。入口协商、数据口径与缓存边界见 [公开总览](public-overview.md)。
+
+公开页的局部读取和模板在 [sections.go](../backend/internal/publicview/sections.go) 的 `ServeSection/sectionQuery` 与 [三个子模板](../backend/internal/publicview/templates/creators.html)，[navigation.js](../backend/internal/publicview/assets/navigation.js) 负责参数合并、独立请求、历史和错误恢复。回归见 [独立读取及缓存](../backend/internal/publicview/sections_test.go)、[导航协议](../backend/internal/publicview/navigation_test.cjs)。入口和写入边界沿用 publicapi，不引入 admin 依赖。
 
 下表链接均相对于本文件所在的 `docs/` 目录，可在支持本地 Markdown 链接的查看器中打开对应代码。代码文件的模块注释反向注明本文档位置，文档路径以仓库根目录为基准。
 
@@ -70,7 +76,7 @@
 
 已实现多人共用公共数据、各自 Agent 保存私人关注的基本接入：按标识读取公共资料与历史，提交目标经验证后加入跟踪，已有目标直接复用；本地取消不停止公共任务。8182只提供本机管理；8181已提供简单限流，不使用访问令牌，长期目标预算和完整公共准入仍待实现。本地下载、评论/弹幕等后续能力见 [协作设计](client-server-architecture.md)。
 
-当前8181由`publicapi`分发公开只读总览、库/详情/版本JSON、精确状态与验证后跟踪申请，同时保留原实时查询API。动态页面及API共用滚动每秒次数和在途上限，公开页两个内嵌静态资源独立缓存；根JSON兼容与别名见[公开总览](public-overview.md)。8182取消Agent协议，`/api/*`不再提供，管理页面内部请求改为`/manage/...`。批量只处理前N项、逐项应答且不排队尾部；未增加访问令牌或长期目标预算，见[公共接口](public-api.md)。
+当前8181由`publicapi`分发公开只读总览、库/详情/版本JSON、精确状态与验证后跟踪申请，同时保留原实时查询API。动态页面及API共用滚动每秒次数和在途上限，公开页白名单内嵌资源独立缓存；根JSON兼容与别名见[公开总览](public-overview.md)。8182取消Agent协议，`/api/*`不再提供，管理页面内部请求改为`/manage/...`。批量只处理前N项、逐项应答且不排队尾部；未增加访问令牌或长期目标预算，见[公共接口](public-api.md)。
 
 新增或移动模块、变更接口或职责时，同步更新上述导航及相关章节。定位实现优先使用文件链接和符号名，避免固定行号随着代码调整而失效。具体要求见 [AGENTS.md](../AGENTS.md)。
 

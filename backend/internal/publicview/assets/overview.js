@@ -1,4 +1,4 @@
-/* 公开页只增强图表和图片占位；不发送请求、不提交表单、不包含管理行为。 */
+/* 图表与图片占位增强；模块替换后重新绑定头像失败回退，不参与网络请求或管理行为。 */
 (() => {
   "use strict";
   const DAY = 86400000;
@@ -65,10 +65,14 @@
     }
     container.replaceChildren(svg);
   }
-  document.querySelectorAll(".avatar img").forEach(image => {
-    image.addEventListener("error", () => { image.hidden = true; });
-    if (image.complete && !image.naturalWidth) image.hidden = true;
-  });
+  function images(root) {
+    root.querySelectorAll(".avatar img").forEach(image => {
+      image.addEventListener("error", () => { image.hidden = true; }, { once: true });
+      if (image.complete && !image.naturalWidth) image.hidden = true;
+    });
+  }
+  images(document);
+  document.addEventListener("publicview:section", event => images(event.detail));
   const charts = [...document.querySelectorAll("[data-chart]")];
   charts.forEach(draw);
   if (typeof ResizeObserver !== "undefined") {

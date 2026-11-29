@@ -17,10 +17,13 @@ import (
 )
 
 type readerStub struct {
-	calls   atomic.Int64
-	block   chan struct{}
-	started chan struct{}
-	failure error
+	calls                                   atomic.Int64
+	catalogCalls, versionCalls, seriesCalls atomic.Int64
+	block                                   chan struct{}
+	catalogBlock                            chan struct{}
+	started                                 chan struct{}
+	failure                                 error
+	catalogFailure                          error
 }
 
 func (r *readerStub) Summary(ctx context.Context, _ string, _ time.Time) (storage.DashboardSummary, error) {
@@ -40,7 +43,24 @@ func (r *readerStub) Summary(ctx context.Context, _ string, _ time.Time) (storag
 	}
 	return storage.DashboardSummary{Videos: 7393, Creators: 348, Updates: 42}, r.failure
 }
-func (r *readerStub) Catalog(_ context.Context, _ string, f storage.CatalogFilter, _ time.Time) (storage.ContentPage, error) {
+func (r *readerStub) Catalog(ctx context.Context, _ string, f storage.CatalogFilter, _ time.Time) (storage.ContentPage, error) {
+	r.catalogCalls.Add(1)
+	if r.catalogBlock != nil {
+		if r.started != nil {
+			select {
+			case r.started <- struct{}{}:
+			default:
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return storage.ContentPage{}, ctx.Err()
+		case <-r.catalogBlock:
+		}
+	}
+	if r.catalogFailure != nil {
+		return storage.ContentPage{}, r.catalogFailure
+	}
 	page := storage.ContentPage{Page: f.Page, Limit: f.Limit, Total: 9}
 	if f.Kind == "creator" {
 		page.Items = []storage.ContentItem{{ID: "123", Name: `<script>alert("x")</script>`, Cover: "https://evil.example/private", FailureReason: "DATABASE_SECRET", NextRunAt: 123, Seq: 0}}
@@ -50,9 +70,11 @@ func (r *readerStub) Catalog(_ context.Context, _ string, f storage.CatalogFilte
 	return page, nil
 }
 func (r *readerStub) Versions(context.Context, string, string, string, string, int, int, int) (storage.VersionPage, error) {
+	r.versionCalls.Add(1)
 	return storage.VersionPage{Page: 1, Limit: 8, Total: 0}, nil
 }
 func (r *readerStub) CollectionSeries(context.Context, string, time.Time) (storage.MetricSeries, error) {
+	r.seriesCalls.Add(1)
 	return storage.MetricSeries{Points: []storage.MetricPoint{{At: 1, Value: 7393}}}, nil
 }
 func newTestServer(t *testing.T, r *readerStub) *Server {

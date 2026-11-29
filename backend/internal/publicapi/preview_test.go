@@ -37,6 +37,17 @@ func TestPublicOverviewPreview(t *testing.T) {
 			if _, err := store.SaveCreator(ctx, profile, fp); err != nil {
 				t.Fatal(err)
 			}
+			if i == 0 {
+				for seq := 1; seq < 14; seq++ {
+					profile.Description = fmt.Sprintf("第%d次签名记录", seq)
+					profile.Raw, _ = json.Marshal(map[string]any{"card": map[string]any{"mid": id, "name": name, "sign": profile.Description}})
+					profile.ObservedAt = now.Add(-time.Duration(60-seq) * time.Minute)
+					fp, _ = storage.CreatorFingerprint(profile.Raw)
+					if _, err := store.SaveCreator(ctx, profile, fp); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
 			for _, at := range []time.Time{day.AddDate(0, 0, -6), day} {
 				value := followers
 				if at.Before(day) {
@@ -48,12 +59,19 @@ func TestPublicOverviewPreview(t *testing.T) {
 			}
 		}
 		for j := 0; j < 3; j++ {
-			vid := fmt.Sprintf("BVqa%08d", i*3+j)
+			vid := previewVideoID(i*3 + j)
 			title := fmt.Sprintf("%s：这一周，我们记录了什么？ %d", name, j+1)
-			for seq := 0; seq < 2; seq++ {
+			versionCount := 2
+			if i == 0 && j == 0 {
+				versionCount = 14
+			}
+			for seq := 0; seq < versionCount; seq++ {
 				at := day.AddDate(0, 0, -13+i+j)
-				if seq == 1 {
+				if seq > 0 {
 					at = now.Add(-time.Duration(i*3+j) * time.Hour)
+					if versionCount > 2 {
+						at = now.Add(-time.Duration(versionCount-seq) * time.Minute)
+					}
 					title += "（更新）"
 				}
 				raw, _ := json.Marshal(map[string]any{"bvid": vid, "title": title, "owner": map[string]any{"mid": id, "name": name}})
@@ -124,4 +142,15 @@ func TestPublicOverviewPreview(t *testing.T) {
 	if before != after || q.calls.Load() != 0 {
 		t.Fatal("preview changed database or called upstream", before, after, q.calls.Load())
 	}
+}
+
+func previewVideoID(index int) string {
+	const alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+	tail := []byte("1111111111")
+	index++
+	for at := len(tail) - 1; index > 0; at-- {
+		tail[at] = alphabet[index%len(alphabet)]
+		index /= len(alphabet)
+	}
+	return "BV" + string(tail)
 }

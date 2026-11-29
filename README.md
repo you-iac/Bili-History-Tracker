@@ -93,7 +93,7 @@ B站网页端点（`/x/web-interface/view`、`/x/web-interface/card`、合集接
 cd backend
 go test ./...
 go vet ./...
-node --test internal/admin/chart_test.cjs internal/admin/discovery_test.cjs internal/publicview/chart_test.cjs
+node --test internal/admin/chart_test.cjs internal/admin/discovery_test.cjs internal/publicview/chart_test.cjs internal/publicview/navigation_test.cjs internal/publicview/detail_test.mjs
 go build -o bin/server.exe ./cmd/server
 ```
 

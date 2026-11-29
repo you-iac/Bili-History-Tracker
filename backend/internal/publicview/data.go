@@ -22,6 +22,7 @@ type query struct {
 type pager struct {
 	Page, Pages, Total int
 	Previous, Next     string
+	Param              string
 }
 type tab struct {
 	Label, URL string
@@ -42,7 +43,7 @@ type issue struct {
 	LastSuccess, LastFailure, Failures int64
 }
 type pageData struct {
-	CSS, JS, Error                                             string
+	CSS, JS, NavigationJS, Error                               string
 	VideosCount, CreatorsCount, UpdatesCount, UnavailableCount int64
 	Creators                                                   []creator
 	Updates                                                    []update
@@ -115,7 +116,7 @@ func (q query) link(name, value, anchor string) string {
 	return "/?" + v.Encode() + "#" + anchor
 }
 func makePager(q query, page, limit, total int, name, anchor string) pager {
-	p := pager{Page: page, Pages: max(1, (total+limit-1)/limit), Total: total}
+	p := pager{Page: page, Pages: max(1, (total+limit-1)/limit), Total: total, Param: name}
 	if page > 1 {
 		p.Previous = q.link(name, strconv.Itoa(page-1), anchor)
 	}
@@ -126,12 +127,40 @@ func makePager(q query, page, limit, total int, name, anchor string) pager {
 }
 
 func (s *Server) read(ctx context.Context, q query, now time.Time) (pageData, error) {
-	data := pageData{Creators: []creator{}, Updates: []update{}, Issues: []issue{}, Query: q.Q, Rank: q.Rank, IssueFilter: q.Issue, FetchedAt: now}
+	data, err := s.readCreators(ctx, q, now)
+	if err != nil {
+		return data, err
+	}
+	updates, err := s.readUpdates(ctx, q)
+	if err != nil {
+		return data, err
+	}
+	issues, err := s.readIssues(ctx, q, now, true)
+	if err != nil {
+		return data, err
+	}
+	data.Updates, data.UpdatePager = updates.Updates, updates.UpdatePager
+	data.Issues, data.IssuePager, data.UnavailableCount = issues.Issues, issues.IssuePager, issues.UnavailableCount
+	data.FetchedAt = now
 	summary, err := s.reader.Summary(ctx, s.platform, now)
 	if err != nil {
 		return data, err
 	}
 	data.VideosCount, data.CreatorsCount, data.UpdatesCount = summary.Videos, summary.Creators, summary.Updates
+	series, err := s.reader.CollectionSeries(ctx, s.platform, now)
+	if err != nil {
+		return data, err
+	}
+	encoded, err := json.Marshal(series)
+	if err != nil {
+		return data, err
+	}
+	data.SeriesJSON, data.Series = string(encoded), series
+	return data, nil
+}
+
+func (s *Server) readCreators(ctx context.Context, q query, now time.Time) (pageData, error) {
+	data := pageData{Creators: []creator{}}
 	creators, err := s.reader.Catalog(ctx, s.platform, storage.CatalogFilter{Kind: "creator", Sort: q.Rank, Q: q.Q, Page: q.CreatorsPage, Limit: 6}, now)
 	if err != nil {
 		return data, err
@@ -140,6 +169,11 @@ func (s *Server) read(ctx context.Context, q query, now time.Time) (pageData, er
 		data.Creators = append(data.Creators, creator{ID: item.ID, Name: displayName(item.Name, item.ID), Cover: imageURL(item.Cover), Initial: initial(item.Name), URL: sourceURL("creator", item.ID), Metric: item.Metric, Growth: item.Growth, Videos: item.VideoCount, At: item.ObservedAt, Pending: item.Seq == 0})
 	}
 	data.CreatorPager = makePager(q, creators.Page, creators.Limit, creators.Total, "creators_page", "creators")
+	return data, nil
+}
+
+func (s *Server) readUpdates(ctx context.Context, q query) (pageData, error) {
+	data := pageData{Updates: []update{}}
 	versions, err := s.reader.Versions(ctx, s.platform, "", "", "", 7, q.UpdatesPage, 8)
 	if err != nil {
 		return data, err
@@ -148,26 +182,31 @@ func (s *Server) read(ctx context.Context, q query, now time.Time) (pageData, er
 		data.Updates = append(data.Updates, update{Kind: item.Kind, ID: item.ID, Name: displayName(item.Name, item.ID), URL: sourceURL(item.Kind, item.ID), Seq: item.Seq, At: item.At})
 	}
 	data.UpdatePager = makePager(q, versions.Page, versions.Limit, versions.Total, "updates_page", "updates")
-	unavailableFilter := storage.CatalogFilter{Kind: "video", State: "unavailable", Page: 1, Limit: 1}
-	if q.Issue == "unavailable" {
-		unavailableFilter.Page = q.IssuesPage
-		unavailableFilter.Limit = 8
+	return data, nil
+}
+
+// 片段只读取当前分类；只有整页需要额外计算顶部的访问异常总数。
+func (s *Server) readIssues(ctx context.Context, q query, now time.Time, withCount bool) (pageData, error) {
+	data := pageData{Issues: []issue{}}
+	state := "unavailable"
+	if q.Issue == "collection" {
+		state = "query_errors"
 	}
-	unavailable, err := s.reader.Catalog(ctx, s.platform, unavailableFilter, now)
+	if q.Issue == "stale" {
+		state = "stale"
+	}
+	issues, err := s.reader.Catalog(ctx, s.platform, storage.CatalogFilter{Kind: "video", State: state, Page: q.IssuesPage, Limit: 8}, now)
 	if err != nil {
 		return data, err
 	}
-	data.UnavailableCount = int64(unavailable.Total)
-	issues := unavailable
-	if q.Issue != "unavailable" {
-		state := "query_errors"
-		if q.Issue == "stale" {
-			state = "stale"
-		}
-		issues, err = s.reader.Catalog(ctx, s.platform, storage.CatalogFilter{Kind: "video", State: state, Page: q.IssuesPage, Limit: 8}, now)
+	if q.Issue == "unavailable" {
+		data.UnavailableCount = int64(issues.Total)
+	} else if withCount {
+		count, err := s.reader.Catalog(ctx, s.platform, storage.CatalogFilter{Kind: "video", State: "unavailable", Page: 1, Limit: 1}, now)
 		if err != nil {
 			return data, err
 		}
+		data.UnavailableCount = int64(count.Total)
 	}
 	for _, item := range issues.Items {
 		label, tone := issueLabel(item.LastResult)
@@ -177,16 +216,43 @@ func (s *Server) read(ctx context.Context, q query, now time.Time) (pageData, er
 		data.Issues = append(data.Issues, issue{ID: item.ID, Name: displayName(item.Name, item.ID), Owner: item.OwnerName, URL: sourceURL("video", item.ID), Label: label, Tone: tone, LastSuccess: item.LastSuccessAt, LastFailure: item.LastFailureAt, Failures: item.Failures})
 	}
 	data.IssuePager = makePager(q, issues.Page, issues.Limit, issues.Total, "issues_page", "availability")
-	series, err := s.reader.CollectionSeries(ctx, s.platform, now)
-	if err != nil {
-		return data, err
+	return data, nil
+}
+
+// 缓存只存模块数据；链接在渲染时结合本次完整参数重建，不能复用其他列表的旧页码。
+func decorate(data pageData, q query) pageData {
+	data.Query, data.Rank, data.IssueFilter = q.Q, q.Rank, q.Issue
+	data.Creators = append([]creator(nil), data.Creators...)
+	for i := range data.Creators {
+		data.Creators[i].URL = detailURL("creator", data.Creators[i].ID, "/?"+q.values().Encode()+"#creators")
 	}
-	encoded, err := json.Marshal(series)
-	if err != nil {
-		return data, err
+	data.Updates = append([]update(nil), data.Updates...)
+	for i := range data.Updates {
+		data.Updates[i].URL = detailURL(data.Updates[i].Kind, data.Updates[i].ID, "/?"+q.values().Encode()+"#updates")
 	}
-	data.SeriesJSON = string(encoded)
-	data.Series = series
+	data.Issues = append([]issue(nil), data.Issues...)
+	for i := range data.Issues {
+		data.Issues[i].URL = detailURL("video", data.Issues[i].ID, "/?"+q.values().Encode()+"#availability")
+	}
+
+	for _, entry := range []struct {
+		p            *pager
+		page         int
+		name, anchor string
+	}{
+		{&data.CreatorPager, q.CreatorsPage, "creators_page", "creators"},
+		{&data.UpdatePager, q.UpdatesPage, "updates_page", "updates"},
+		{&data.IssuePager, q.IssuesPage, "issues_page", "availability"},
+	} {
+		entry.p.Page, entry.p.Param = entry.page, entry.name
+		entry.p.Previous, entry.p.Next = "", ""
+		if entry.page > 1 {
+			entry.p.Previous = q.link(entry.name, strconv.Itoa(entry.page-1), entry.anchor)
+		}
+		if entry.page < entry.p.Pages {
+			entry.p.Next = q.link(entry.name, strconv.Itoa(entry.page+1), entry.anchor)
+		}
+	}
 	data.AvailabilityURL = q.link("issue", "unavailable", "availability")
 	for _, choice := range []struct{ value, label string }{{"popular", "粉丝排行"}, {"growth", "近 7 日涨粉"}} {
 		data.CreatorTabs = append(data.CreatorTabs, tab{Label: choice.label, URL: q.link("rank", choice.value, "creators"), Current: q.Rank == choice.value})
@@ -194,7 +260,7 @@ func (s *Server) read(ctx context.Context, q query, now time.Time) (pageData, er
 	for _, choice := range []struct{ value, label string }{{"unavailable", "访问异常"}, {"collection", "采集异常"}, {"stale", "数据较旧"}} {
 		data.IssueTabs = append(data.IssueTabs, tab{Label: choice.label, URL: q.link("issue", choice.value, "availability"), Current: q.Issue == choice.value})
 	}
-	return data, nil
+	return data
 }
 
 func displayName(name, id string) string {

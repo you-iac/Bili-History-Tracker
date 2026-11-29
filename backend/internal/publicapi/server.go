@@ -91,6 +91,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, map[string]string{"status": "ok"}) })
 	mux.HandleFunc("GET /{$}", s.overviewPage)
 	mux.HandleFunc("GET /api/overview", s.clientOverview)
+	mux.HandleFunc("GET /public/sections/{section}", s.page.ServeSection)
+	mux.HandleFunc("GET /view/{type}/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if !validID(r.PathValue("type"), r.PathValue("id")) {
+			http.Error(w, "目标标识无效。", 400)
+			return
+		}
+		s.page.ServeDetail(w, r)
+	})
 	mux.HandleFunc("GET /creators", func(w http.ResponseWriter, r *http.Request) { s.clientLibrary(w, r, "creator") })
 	mux.HandleFunc("GET /videos", func(w http.ResponseWriter, r *http.Request) { s.clientLibrary(w, r, "video") })
 	mux.HandleFunc("GET /detail/{type}/{id}", func(w http.ResponseWriter, r *http.Request) {
