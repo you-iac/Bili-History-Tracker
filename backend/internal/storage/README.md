@@ -45,6 +45,8 @@ SQLite 持久化：打开库、迁移、算指纹、读写五表与调度目标�
 
 ## 输入 / 输出 / 边界
 
+公开总览 [publicview](../publicview/README.md) 复用 `Summary/Catalog/Versions/CollectionSeries`。`CatalogFilter.State` 新增 `unavailable/query_errors/stale` 白名单分类，筛选先于计数和分页，按最近 `last_result` 判断，成功后不因历史 `failure_reason` 继续报错。口径与范围见 [公开总览](../../../docs/public-overview.md)，回归见 [public_overview_test.go](public_overview_test.go)。
+
 - **输入**：tracker 的 `source.Video` / `CreatorProfile` + 指纹；admin 的详情/目标参数。
 - **输出**：`SaveResult`、`VideoDetail` / `CreatorDetail`、`Target` 列表；最终写入 SQLite。
 - **它不认识**：B站端点、HTTP、调度循环；间隔由调用方传入（例外：`fingerprint.go` 按 B站字段投影）。

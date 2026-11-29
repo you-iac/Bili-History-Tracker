@@ -146,6 +146,16 @@ func catalogWhere(f CatalogFilter) string {
 	if f.State == "recovered" {
 		where += " AND following=1 AND last_result='ok' AND recovered>=:since AND NOT " + issuePredicate
 	}
+	// 公开页面按最近结果分类；failure_reason 在恢复后仍保留，不能用它判断当前异常。
+	// 筛选参与计数和分页，不在取得一页数据后再过滤。见 docs/public-overview.md。
+	switch f.State {
+	case "unavailable":
+		where += " AND following=1 AND kind='video' AND last_result IN ('not_found','access_restricted')"
+	case "query_errors":
+		where += " AND following=1 AND kind='video' AND last_result NOT IN ('','ok','not_found','access_restricted')"
+	case "stale":
+		where += " AND following=1 AND last_result IN ('','ok') AND last_success>0 AND last_success<:now-(MAX(interval_seconds*2,1800)+1800)*1000"
+	}
 	if f.Sort == "growth" {
 		where += " AND growth IS NOT NULL"
 	}

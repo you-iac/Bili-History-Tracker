@@ -4,6 +4,8 @@
 8182 端口提供观察台，可添加 UP 主或视频作为跟踪目标、设置查询间隔（默认 3 小时）、查看查询日志与入库详情。
 作者视频列表融合本地记录与平台发现，排除已关注项并分页展示；默认不添加，支持逐项选择和跨页一键添加全部。
 
+8181 根路径提供独立的公开只读总览，可浏览已记录 UP 主、累计记录、近期版本变化和视频访问异常，无跟踪管理入口。页面复用 storage 查询，不调用上游或写库；客户端原 API 继续保留。页面口径和 JSON 兼容见 [公开总览](docs/public-overview.md)。
+
 需要 Go 1.26 或更高版本。
 
 ```powershell
@@ -71,7 +73,7 @@ go run ./agent/cmd/agent
 
 ## 查询 API
 
-8181也提供公共库、详情、指标、精确状态和跟踪申请；统一限流，超限返回429。单目标提交已有同步应答，批量只处理前N项并逐项报告，不自动处理尾部。完整协议见[公共接口](docs/public-api.md)。以下实时平台查询继续保留。
+8181默认首页为公开 HTML；程序可使用 `/api/overview`，旧根入口声明 `Accept: application/json` 时继续返回原 JSON。公共库、详情、指标、精确状态和跟踪申请继续保留；动态页面与 API 统一限流，超限返回 HTTP200 和 `ok:false/code:RATE_LIMITED`。单目标同步应答，批量只处理前N项，不自动处理尾部。完整协议见[公共接口](docs/public-api.md)。以下实时平台查询继续保留。
 
 ```powershell
 curl.exe http://127.0.0.1:8181/healthz
@@ -91,7 +93,7 @@ B站网页端点（`/x/web-interface/view`、`/x/web-interface/card`、合集接
 cd backend
 go test ./...
 go vet ./...
-node --test internal/admin/chart_test.cjs internal/admin/discovery_test.cjs
+node --test internal/admin/chart_test.cjs internal/admin/discovery_test.cjs internal/publicview/chart_test.cjs
 go build -o bin/server.exe ./cmd/server
 ```
 

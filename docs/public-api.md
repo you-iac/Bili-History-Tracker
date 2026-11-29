@@ -8,7 +8,7 @@
 
 ## 职责与调用
 
-`publicapi` 负责 8181 路由、JSON 协议、入口限流及批量截断；`httpapi` 保留实时平台查询，`storage` 提供公共历史读取，`tracker.RequestTarget` 验证并接纳跟踪。`admin` 只负责 8182 本地管理页面及其内部交互，不作为 Agent 入口。
+`publicapi` 负责 8181 路由、HTML/JSON 根入口协商、JSON 协议、入口限流及批量截断；`publicview` 独立提供只读总览，仅复用 storage 查询。`httpapi` 保留实时平台查询，`storage` 提供公共历史读取，`tracker.RequestTarget` 验证并接纳跟踪。`admin` 只负责 8182 本地管理页面及其内部交互，不作为 Agent 入口。页面与数据口径见 [公开总览](public-overview.md)。
 
 ```text
 +--------------------------+     HTTP(S)     +--------------------------+
@@ -35,12 +35,14 @@
 
 ## 8181 路由
 
-所有客户端路由直接返回 JSON，不再依赖 `Accept` 在 HTML 与 JSON 之间切换。
+根路径默认返回公开 HTML；明确优先接受 `application/json` 时兼容原 JSON，并提供始终返回 JSON 的 `/api/overview`。现有 Agent 已显式设置 Accept，无需更新；未设置 Accept 的根入口脚本应改用 JSON 别名。其他客户端路由直接返回 JSON，不受页面协商影响。
 
 | 方法与路径 | 数据与行为 |
 |---|---|
 | `GET /healthz` | 健康状态，不请求上游；同样经过入口限流 |
-| `GET /` | 公共统计及近期内容，不包含管理日志、凭据或私人数据 |
+| `GET /` | 浏览器默认只读总览；显式优先接受 JSON 时保留原公共统计及近期内容 |
+| `GET /api/overview` | 原格式 JSON 总览，不依赖 Accept |
+| `GET/HEAD /public-assets/<摘要>-overview.css` 或 `.js` | 仅本模块两个内嵌资源，可独立缓存，不占数据请求限额 |
 | `GET /creators`、`GET /videos` | 数据库目录；保留 `q/id/owner/sort/page` 参数及 `items/page/limit/total` 响应 |
 | `GET /detail/{type}/{id}` | 数据库详情、`days=7/30/90/all` 指标、版本分页及可选 `seq` 快照 |
 | `GET /api/detail/{type}/{id}?days=7或30或90或all` | 轻量服务器 `record/target/metrics`；不返回当前快照、版本列表或总数，2次SQL |
@@ -71,7 +73,7 @@
 | `BHT_API_RPS` | `20` | 正整数，最大 10000；进程共享，任意滚动一秒接纳次数及在途 HTTP 请求数均不超过此值 |
 | `BHT_API_BATCH_MAX` | `10` | 正整数，最大 100；一个批量 JSON 只处理前 N 个原始数组位置 |
 
-配置缺省时使用默认值；非数字、零、负数或超出范围使服务启动失败，避免误配置后不受限。限额涵盖不同路径、不同 IP、原有实时 API 及健康检查。达到次数或在途上限返回 HTTP200、`ok:false/code:RATE_LIMITED/retry_after_seconds:1`，附 `Retry-After: 1`，不等待空位。拒绝的请求不进入业务处理。仅有一个流量参数，不增加账号、令牌、每 IP 表或持久化队列。
+配置缺省时使用默认值；非数字、零、负数或超出范围使服务启动失败，避免误配置后不受限。限额涵盖动态 HTML、不同 API 路径、不同 IP、原有实时 API 及健康检查；公开页的两个精确匹配静态资源不读库，独立缓存且不占数据限额。达到次数或在途上限返回 HTTP200、`ok:false/code:RATE_LIMITED/retry_after_seconds:1`，附 `Retry-After: 1`，不等待空位；浏览器也可能收到该 JSON。拒绝的请求不进入业务处理。仅有一个流量参数，不增加账号、令牌、每 IP 表或持久化队列。
 
 JSON 请求体上限 64 KiB，超出返回 413；格式错误、未知字段或混合单目标和批量字段返回 400；不是 `application/json` 返回 415。已有来源检查保留用于拒绝浏览器跨站操作，但它不是身份认证。
 

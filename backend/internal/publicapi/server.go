@@ -1,4 +1,4 @@
-// Package publicapi 组装 8181 公共 JSON 路由、进程级限流和有界目标申请。
+// Package publicapi 组装 8181 公开只读页面、公共 JSON 路由、进程级限流和有界目标申请。
 // 资料读取复用 storage，目标接纳委托 tracker，实时查询委托 httpapi；
 // 不导入 admin，不暴露管理表单、日志或批量导入，不接收本地 Cookie。
 // 正常业务HTTP200并检查JSON结果；入口限制不等于长期预算或认证。见 docs/public-response.md、docs/architecture.md。
@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"bili-history-tracker/backend/internal/httpapi"
+	"bili-history-tracker/backend/internal/publicview"
 	"bili-history-tracker/backend/internal/storage"
 	"bili-history-tracker/backend/internal/tracker"
 )
@@ -56,6 +57,7 @@ type Server struct {
 	tracker          *tracker.Tracker
 	platform         string
 	legacy           http.Handler
+	page             *publicview.Server
 	config           Config
 	admissionTimeout time.Duration
 	confirmTimeout   time.Duration
@@ -75,14 +77,20 @@ func New(store *storage.Store, trk *tracker.Tracker, queries httpapi.Querier, pl
 	if store == nil || trk == nil || queries == nil || platform == "" {
 		return nil, fmt.Errorf("public API requires storage, tracker, queries and platform")
 	}
-	return &Server{store: store, reader: store, tracker: trk, platform: platform, legacy: httpapi.New(queries), config: cfg, admissionTimeout: 25 * time.Second, confirmTimeout: 3 * time.Second}, nil
+	page, err := publicview.New(store, platform)
+	if err != nil {
+		return nil, err
+	}
+	return &Server{store: store, reader: store, tracker: trk, platform: platform, legacy: httpapi.New(queries), page: page, config: cfg, admissionTimeout: 25 * time.Second, confirmTimeout: 3 * time.Second}, nil
 }
 
-// Handler 返回一个共享限额的路由树；不按 IP 分配额度，不挂载后台处理器。
+// Handler 返回动态页面及 API 共享限额的路由树；仅精确匹配的内嵌静态资源免于数据限额。
+// 不按 IP 分配额度，不挂载后台处理器。公开页面边界见 docs/public-overview.md。
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, map[string]string{"status": "ok"}) })
-	mux.HandleFunc("GET /{$}", s.clientOverview)
+	mux.HandleFunc("GET /{$}", s.overviewPage)
+	mux.HandleFunc("GET /api/overview", s.clientOverview)
 	mux.HandleFunc("GET /creators", func(w http.ResponseWriter, r *http.Request) { s.clientLibrary(w, r, "creator") })
 	mux.HandleFunc("GET /videos", func(w http.ResponseWriter, r *http.Request) { s.clientLibrary(w, r, "video") })
 	mux.HandleFunc("GET /detail/{type}/{id}", func(w http.ResponseWriter, r *http.Request) {
@@ -102,7 +110,15 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/detail/{type}/{id}/{part}", s.detailSources)
 	mux.HandleFunc("POST /targets", s.requestTarget)
 	mux.HandleFunc("/api/v1/", s.legacyJSON)
-	return newGate(s.config.RequestsPerSecond).wrap(mux)
+	limited := newGate(s.config.RequestsPerSecond).wrap(mux)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// 精确匹配的内嵌资源没有数据访问，独立缓存，避免页面加载耗尽客户端 API 配额。
+		if s.page.IsAsset(r.URL.Path) {
+			s.page.ServeAsset(w, r)
+			return
+		}
+		limited.ServeHTTP(w, r)
+	})
 }
 
 func filter(r *http.Request) storage.CatalogFilter {

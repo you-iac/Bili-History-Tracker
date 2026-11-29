@@ -4,6 +4,7 @@
 // content.go 为视频/作者详情提供按目标限定的摘要查询；目录与性能边界见 docs/detail-query-performance.md。
 // client_history.go 和 catalog_identity.go 提供本地优先客户端的批量历史与轻量目录，见 docs/local-first-metadata.md。
 // detail_sources.go 提供目标主键详情、保存资料和无计数版本续页，见 docs/client-detail-data-sources.md。
+// dashboard.go 的读取与异常分类同时服务 admin 和独立 publicview，见 docs/public-overview.md。
 //
 // 输入：tracker 传入的 source.Video / CreatorProfile 及内容指纹；admin 传入的
 // 目标增删改查参数和详情读取请求。
