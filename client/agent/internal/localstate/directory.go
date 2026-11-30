@@ -16,7 +16,7 @@ type DirectoryInfo struct {
 	Bytes           int64  `json:"state_bytes"`
 }
 
-var stateFiles = []string{"library.json", "scan.json", "cookie.protected"}
+var stateFiles = []string{"library.json", "history.json", "scan.json", "cookie.protected"}
 
 func (s *Store) DirectoryInfo() DirectoryInfo {
 	s.mu.RLock()
@@ -35,6 +35,9 @@ func (s *Store) DirectoryInfo() DirectoryInfo {
 func (s *Store) SwitchDirectory(input string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed {
+		return errors.New("本地数据目录已关闭")
+	}
 	input = strings.TrimSpace(input)
 	if !filepath.IsAbs(input) {
 		return errors.New("工作目录必须是本机绝对路径")
@@ -43,7 +46,7 @@ func (s *Store) SwitchDirectory(input string) error {
 	if existing, err := filepath.EvalSymlinks(target); err == nil {
 		target = existing
 	}
-	if target == s.directory {
+	if pathKey(target) == pathKey(s.directory) {
 		return nil
 	}
 	rel, err := filepath.Rel(s.directory, target)
@@ -58,11 +61,32 @@ func (s *Store) SwitchDirectory(input string) error {
 		return errors.New("无法解析目标目录")
 	}
 	rel, err = filepath.Rel(s.directory, target)
-	if target == s.directory || (err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator))) {
+	if pathKey(target) == pathKey(s.directory) || (err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator))) {
 		return errors.New("新目录不能位于当前工作目录内部")
 	}
+	var release func() error
+	if s.leases != nil {
+		if _, exists := s.leases[pathKey(target)]; exists {
+			return errors.New("目标目录属于当前实例的启动或历史目录")
+		}
+		release, err = lockDirectory(target)
+		if err != nil {
+			return err
+		}
+		defer func() {
+			if release != nil {
+				_ = release()
+			}
+		}()
+	}
 	entries, err := os.ReadDir(target)
-	if err != nil || len(entries) != 0 {
+	if err != nil {
+		return errors.New("目标目录不可读取，现有数据未更改")
+	}
+	for _, entry := range entries {
+		if s.leases != nil && entry.Name() == leaseFile {
+			continue
+		}
 		return errors.New("目标目录必须为空，现有数据未更改")
 	}
 	for _, name := range stateFiles {
@@ -87,5 +111,9 @@ func (s *Store) SwitchDirectory(input string) error {
 		return errors.New("无法保存目录位置，原目录仍有效")
 	}
 	s.directory = target
+	if release != nil {
+		s.leases[pathKey(target)] = release
+		release = nil
+	}
 	return nil
 }

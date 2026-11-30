@@ -4,6 +4,7 @@
 /client/bin/
 /client/.cache/
 /client/coverage.out
+/client/agent/cmd/client/*.syso
 /client/data/
 
 # Local SQLite database, WAL files and query logs.

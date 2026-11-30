@@ -1,6 +1,6 @@
 // browser_windows.go 通过Windows默认URL处理程序打开网页，不经过命令行Shell。
 // 用户主动启动客户端时显示浏览器；本地认证仍使用链接片段。见 docs/client-launch-media.md。
-package main
+package browser
 
 import (
 	"fmt"
@@ -14,7 +14,7 @@ var ole32 = syscall.NewLazyDLL("ole32.dll")
 var initializeCOM = ole32.NewProc("CoInitializeEx")
 var uninitializeCOM = ole32.NewProc("CoUninitialize")
 
-func openBrowser(target string) error {
+func Open(target string) error {
 	// URL处理程序可能使用COM扩展，初始化与调用保持在同一OS线程。
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()

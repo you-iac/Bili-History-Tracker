@@ -24,12 +24,13 @@ Agent 是运行在本机的 Go 程序：提供网页、本地 UP/视频关注库
 
 | 模块 | 职责 |
 |---|---|
-| [main](cmd/agent/main.go) | 组装回环服务并自动打开已认证网页，默认8183 |
+| [控制台](cmd/agent/main.go)、[Windows桌面](cmd/client/main_windows.go)、[共享app](internal/app/runtime.go) | 组装同一回环业务，默认8183；桌面负责托盘和单实例，运行与退出由app管理 |
+| [desktop](internal/desktop/doc.go)、[浏览器打开器](internal/browser/doc.go) | Windows托盘、固定唤醒事件、用户目录、受限日志与本地系统打开；见 [托盘说明](../../docs/client-windows-tray.md) |
 | [httpapi](internal/httpapi/server.go)、[关注接口](internal/httpapi/library.go)、[独立资料接口](internal/httpapi/detail_sources.go) | 网页与32个API，会话、来源、CSRF保护 |
 | [library](internal/library/service.go) | 本地关注/公开搜索、总览缓存、浏览与后台核对、缺失补申请和有界退避，见 [reconciliation.go](internal/library/reconciliation.go)、[pending.go](internal/library/pending.go) 和 [JSON协议](../../docs/public-response.md) |
 | [remote](internal/remote/client.go) | 按8181公共协议的固定路径查询/提交，不转发平台 Cookie或本地会话 |
 | [scanner](internal/scanner/service.go)、[bilibili](internal/bilibili/client.go) | Cookie验证、投稿分页、取消与检查点恢复 |
-| [localstate](internal/localstate/store.go) | 状态原子保存与 [目录迁移](internal/localstate/directory.go)，初始目录保留位置指向 |
+| [localstate](internal/localstate/store.go) | 状态原子保存、生产入口进程占用与 [目录迁移](internal/localstate/directory.go)，初始目录保留位置指向，包含观看历史 |
 
 关注先保存本地，再自动提交服务器；失败标为待提交并在Agent后台退避重试，不删除关注。取消只影响本地，服务器继续公共跟踪。资料按需读取并缓存，断网显示缓存时间与错误；Agent不运行周期跟踪。
 

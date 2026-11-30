@@ -17,9 +17,27 @@ type Store struct {
 	mu        sync.RWMutex
 	directory string
 	anchor    string
+	leases    map[string]func() error
+	closed    bool
 }
 
 func New(directory string) (*Store, error) {
+	return open(directory, false)
+}
+
+// Open 为运行实例独占启动目录和全部指向目录；调用者必须在全部工作停止后 Close。
+// New 保留不持有进程锁的兼容读取方式，生产入口统一使用 Open。见 docs/client-windows-tray.md。
+func Open(directory string) (*Store, error) { return open(directory, true) }
+
+func open(directory string, exclusive bool) (_ *Store, resultErr error) {
+	leases := map[string]func() error{}
+	defer func() {
+		if resultErr != nil {
+			for _, release := range leases {
+				_ = release()
+			}
+		}
+	}()
 	directory, err := filepath.Abs(directory)
 	if err != nil {
 		return nil, err
@@ -38,9 +56,20 @@ func New(directory string) (*Store, error) {
 			return nil, errors.New("数据目录指向形成循环")
 		}
 		seen[canonical] = true
+		if exclusive {
+			release, err := lockDirectory(canonical)
+			if err != nil {
+				return nil, err
+			}
+			leases[pathKey(canonical)] = release
+		}
 		data, e := readLimited(filepath.Join(directory, "location.json"), 16<<10)
 		if errors.Is(e, os.ErrNotExist) {
-			return &Store{directory: canonical, anchor: anchor}, nil
+			store := &Store{directory: canonical, anchor: anchor}
+			if exclusive {
+				store.leases = leases
+			}
+			return store, nil
 		}
 		if e != nil {
 			return nil, e
@@ -85,6 +114,9 @@ func (s *Store) LoadCookie() (string, error) {
 func (s *Store) SaveCookie(cookie string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed {
+		return errors.New("本地数据目录已关闭")
+	}
 	if !persistentCookie {
 		return nil
 	}
@@ -187,7 +219,23 @@ func readLimited(filename string, limit int64) ([]byte, error) {
 }
 
 func (s *Store) write(name string, data []byte) error {
+	if s.closed {
+		return errors.New("本地数据目录已关闭")
+	}
 	return writeAt(s.directory, name, data)
+}
+
+// Close 释放进程占用；调用方须先等待扫描、请求和后台循环，不能与仍在运行的业务并用。
+func (s *Store) Close() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closed = true
+	var err error
+	for key, release := range s.leases {
+		err = errors.Join(err, release())
+		delete(s.leases, key)
+	}
+	return err
 }
 
 func writeAt(directory, name string, data []byte) error {
