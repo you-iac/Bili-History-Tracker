@@ -1,23 +1,51 @@
-# Sample AGENTS.md file
+## 验证改动
 
-## Dev environment tips
-- Use `pnpm dlx turbo run where <project_name>` to jump to a package instead of scanning with `ls`.
-- Run `pnpm install --filter <project_name>` to add the package to your workspace so Vite, ESLint, and TypeScript can see it.
-- Use `pnpm create vite@latest <project_name> -- --template react-ts` to spin up a new React + Vite package with TypeScript checks ready.
-- Check the name field inside each package's package.json to confirm the right name—skip the top-level one.
+先运行最能暴露本次问题的检查，再按影响范围扩大到相关模块、集成测试和下文列出的适用检查。
 
-## Testing instructions
-- Find the CI plan in the .github/workflows folder.
-- Run `pnpm turbo run test --filter <project_name>` to run every check defined for that package.
-- From the package root you can just call `pnpm test`. The commit should pass all tests before you merge.
-- To focus on one step, add the Vitest pattern: `pnpm vitest run -t "<test name>"`.
-- Fix any test or type errors until the whole suite is green.
-- After moving files or changing imports, run `pnpm lint --filter <project_name>` to be sure ESLint and TypeScript rules still pass.
-- Add or update tests for the code you change, even if nobody asked.
+| 改动类型 | 验证方式 |
+| --- | --- |
+| 缺陷修复 | 尽可能先复现故障，再以相同输入验证修复。适合自动化时，补一条能在修复前失败、修复后通过的回归测试。 |
+| 新增或修改功能 | 从真实调用入口核对预期行为，覆盖与改动有关的边界和失败场景。 |
+| 接口或数据迁移 | 用已有调用方式和有代表性的旧数据验证兼容性。涉及迁移时，核对迁移前后的记录及失败恢复方式。 |
+| 构建、依赖或发布配置 | 用项目支持的环境构建，检查实际产物能否安装、加载或启动。 |
+| 仅文档 | 核对引用、路径和参数。改了可执行示例时，在临时目录、测试数据或隔离环境中按步骤试跑并核对输出。 |
 
-## PR instructions
-- Title format: [<project_name>] <Title>
-- Always run `pnpm lint` and `pnpm test` before committing.
+验收时核对实际输出、状态变化或断言。测试未被发现、输入为空或关键步骤被跳过时，即使进程正常退出，也应追查原因。交付时列出实际执行的检查及结果。未执行的检查写明原因和影响。
+
+### 本仓库验证入口
+
+下表按实际影响范围选择；同时涉及多行时组合执行。只改文档时按文档规则检查，不要求运行无关的功能测试。源码状态未变化且相关检查已通过时，可复用本次任务中的验证结果；新增改动、失败或尚未解决的问题需要重新验证。后续引入 CI 时，同步维护这里的入口与要求。
+
+| 影响范围 | 执行位置 | 检查入口 |
+| --- | --- | --- |
+| 服务端 Go 代码 | `backend/` | `go test ./...`、`go vet ./...`；涉及入口、依赖或发布配置时补充对应目标平台的构建与产物验证。 |
+| 本地 Agent Go 代码 | `client/` | `go test ./...`、`go vet ./...`；涉及平台适配时，在对应平台验证相关行为。 |
+| 客户端网页 | `client/` | `pnpm lint`、`pnpm test`，命令定义见 [package.json](client/package.json)；涉及交互时补充真实浏览器场景验证。 |
+| 服务端管理页脚本 | `backend/` | `node --test internal/admin/chart_test.cjs internal/admin/discovery_test.cjs`；涉及页面交互时补充浏览器验证。 |
+| 公开总览与详情脚本 | `backend/` | `node --test internal/publicview/chart_test.cjs internal/publicview/navigation_test.cjs internal/publicview/detail_test.mjs`；涉及导航、分页或加载状态时补充浏览器验证。 |
+| 两端共享展示资源 | `client/` 与 `backend/` | 改动 [ReadOnlyFiles](client/frontend/assets.go)、[view.mjs](client/frontend/view.mjs) 或 [trend.mjs](client/frontend/trend.mjs) 时，组合执行客户端网页和服务端公开页面的相关检查，并核对两端构建。 |
+| Windows 桌面发行 | 仓库根目录 | `powershell.exe -ExecutionPolicy Bypass -File .\client\build-windows.ps1`，由[打包脚本](client/build-windows.ps1)生成并核验 GUI 产物；实际启动、托盘和退出行为在隔离数据目录中验证。 |
+
+`pnpm` 不在 PATH 时，可通过本机已安装的 Corepack 调用；Windows 下使用 `corepack.cmd pnpm lint`、`corepack.cmd pnpm test`。
+
+运行、迁移和部署示例的验证使用临时目录、测试数据库和隔离环境，保留真实数据；可能修改生产状态的步骤只在本次任务已授权的范围内执行。构建产物输出到模块已忽略的 `bin/` 等目录，提交前核对暂存范围，不把 exe、测试数据或缓存作为源码提交。
+
+## 分支与 PR 流程
+
+- 客户端 Agent 与服务器保留在同一仓库，长期分支为 `develop` 和 `main`：`develop` 用于集成与联调，`main` 用于已验收的发布版本。
+- 新功能默认从当前 `develop` 创建短期分支；创建前核对工作区和分支基线，保留用户未提交的改动。客户端可使用 `feat/client-xxx`，服务端可使用 `feat/server-xxx`，修复和性能改动分别使用 `fix/`、`perf/` 前缀。
+- 同时涉及两端协议或配套行为的功能，在同一个功能分支完成相关修改与联调。接口变更需明确兼容范围和部署顺序；共享资源按两端影响验证。
+- 功能分支完成计划范围内的实现、文档与适用检查后，默认通过 PR 合入 `develop`；完成实际体验和发布验收后，再由 `develop` 向 `main` 开发布 PR。客户端 exe 与服务器程序可按各自变更分别打包和发布。
+- 创建 PR、提交、合并、推送、部署与删除分支沿用当前任务和会话的授权范围；已明确授权的步骤连续完成，无需重复确认。采用此流程本身不代表已授权发布或部署。
+- 清理已完成分支前，确认其独有改动已保留在目标分支；不能仅凭 Ahead/Behind 数量判断。删除远程分支前核对远程实际提交，使用预期 SHA 防止误删并发新增的提交，并在删除后核验结果；仍有未合入改动的分支保留。
+
+## 模块与架构问答
+
+- 默认用户具备工程基础，首次接触当前模块。先用项目里的业务语言回答问题，说明模块解决什么问题、由谁调用，以及它和相邻模块怎样分工。
+- 涉及跨模块行为时，沿一个具体场景说明数据或请求如何流动、谁负责修改状态、异常由谁处理。讨论设计取舍时，说清不同方案会怎样影响这些边界。
+- 解释现有行为前，先核对代码、文档或测试。对影响判断的结论，给出可核查的文件、测试或日志；尚未验证的推断和拟议方案要标明。用户追问实现时，再展开函数、变量和代码片段。
+- 多个模块的依赖关系用架构图，交互顺序用时序图。简单问题直接用文字。使用类比时，优先选用户熟悉的概念，并点明它对应项目中的哪一部分。
+
 
 ## 模块注释与技术文档
 - 每个模块（Go 包）必须在包入口或 `doc.go` 中说明职责、主要能力和边界；承担独立职责的实现文件也要有简短的文件头说明。Go 包注释以 `Package <包名>` 开头，命令入口可使用 `Command <命令名>`。模块说明优先使用中文，代码符号保留原名。
@@ -86,7 +114,6 @@ Entry 的语义必须来自模型对真实证据的理解。不得仅依据路�
 - `aoci_overview`：建立或恢复本仓库的完整认知。
 - `aoci_maintain`：受管理对象达到最终稳定状态后检查认知是否需要维护。
 - `aoci_update_entry`：提交与当前证据和源码摘要绑定的完整语义更新批次。
-- `aoci_report`：仅当当前布局和工具状态支持时，在证据不足、无法可靠生成语义时登记待办，不猜写。
 
 其他MCP工具、CLI命令、参数和专项流程，以当前工具说明、Guide和 `--help` 返回内容为准，不在本文件中重复完整手册。
 
@@ -109,7 +136,7 @@ Entry 的语义必须来自模型对真实证据的理解。不得仅依据路�
 
    Agent显式调用普通 `aoci_overview`（未设置 `check_only` 或为false）时，只要能形成一致的CognitionSet，AOCI必须完整交付请求scope。不得因为已有receipt、阈值未达到或没有待处理刷新原因而抑制正文；唯一例外是待处理压缩刷新的上述容量停止。正式认知Dirty或Stale时仍交付正文，但必须标记不可靠。存在未决恢复或无法形成一致snapshot时失败关闭，不返回混合正文。
 
-   普通Overview返回 `continuation_required=true` 时，必须原样提交 `next_cursor` 并自动继续到 `completed=true`。不得询问用户、开始业务任务或给出阶段性系统结论。每块单独一次工具调用；不得在一个脚本里连取多块或合并其输出。缺块、重复、乱序、cursor失败、Index变化或`chunk_tokens`变化时停止本次认知链。Attestation完成前不得用Memory、源码、Spec、`aoci.txt`、历史会话、scope、search或Entry读取修补或补充Whole-Index认知。Challenge ordinal是正式Entry序列中的1-based位置；Header内容、注释、空行、Section/Overview/Chunk Marker、Receipt与Metadata均不计数，Chunk Receipt ordinal使用同一序列。Attestation必须原样回绑本次Challenge发布的当前`index_sha256`、`entry_sequence_sha256`与`entry_count`；旧Index、旧Entry序列、旧数量或旧Attestation均无效。完整链结束后只正式提交一次既有模型认知Attestation；同一响应只允许一次不改变语义答案的JSON Schema或字段格式修正。对象、Tag或F不匹配即失败且认知吸收不确定，不得语义重试或旁路补答。首次认知失败时还不得执行Root/Meta、Migration、全局布局或其他未重新绑定的系统级决策。上下文压缩刷新若传输完整、认知身份不变、治理对齐且没有Recovery或第三方冲突，即使Attestation为partial或fail也消耗该refresh generation，并继续原任务，不再自动重读Overview。`system_mastery_percent`只自评系统框架——架构、职责、强关系、稳定外部契约以及高熵安全和维护约束——不表示完整实现或运行实况知识；机器索引覆盖率必须分开。默认只向用户输出由本次真实覆盖率、Challenge、块数、Token和掌握度生成的规定成功或失败一句话。Host截断某一块时，用同一cursor重取一次并核对 `chunk_sha256`，服务端返回完全相同的字节。仍被截断才停止，提示用户把 `overview_delivery.chunk_tokens` 设置为更小的合法值后重新开始，不得自动修改。
+   普通Overview返回 `continuation_required=true` 时，必须原样提交 `next_cursor` 并自动继续到 `completed=true`。不得询问用户、开始业务任务或给出阶段性系统结论。每块单独一次工具调用；不得在一个脚本里连取多块或合并其输出。缺块、重复、乱序、cursor失败、Index变化或`chunk_tokens`变化时停止本次认知链。Attestation完成前不得用Memory、源码、Spec、`aoci.txt`、历史会话、scope、search或Entry读取修补或补充Whole-Index认知。Challenge ordinal是正式Entry序列中的1-based位置；Header内容、注释、空行、Section/Overview/Chunk Marker、Receipt与Metadata均不计数，Chunk Receipt ordinal使用同一序列。Attestation必须原样回绑本次Challenge发布的当前`index_sha256`、`entry_sequence_sha256`与`entry_count`；旧Index、旧Entry序列、旧数量或旧Attestation均无效。完整链结束后只正式提交一次既有模型认知Attestation；同一响应只允许一次不改变语义答案的JSON Schema或字段格式修正。未达通过（全对的序号不足80%，或对象身份错超过一题）即记为不确定回执，不得语义重试或旁路补答。首次认知失败时还不得执行Root/Meta、Migration、全局布局或其他未重新绑定的系统级决策。上下文压缩刷新若传输完整、认知身份不变、治理对齐且没有Recovery或第三方冲突，即使Attestation为partial或fail也消耗该refresh generation，并继续原任务，不再自动重读Overview。`system_mastery_percent`只自评系统框架——架构、职责、强关系、稳定外部契约以及高熵安全和维护约束——不表示完整实现或运行实况知识；机器索引覆盖率必须分开。默认只向用户输出由本次真实覆盖率、Challenge、块数、Token和掌握度生成的规定成功或失败一句话。Host截断某一块时，用同一cursor重取一次并核对 `chunk_sha256`，服务端返回完全相同的字节。仍被截断才停止，提示用户把 `overview_delivery.chunk_tokens` 设置为更小的合法值后重新开始，不得自动修改。
 
    加法认知等级必须与严格证明字段分开解释。`delivery_verified`表示已加载Index且Host交付已确认，但完整认知验证仍未完成；应表达为“已加载且交付已验证”，不得描述为“没有认知”或“没有理解系统”。`cognition_verified`要求Attestation通过（Challenge至少80%的ordinal完全正确且对象身份至多失手一处），`cognition_governed`还要求治理对齐。通用完整读取失败句只用于真实交付故障。
 
@@ -139,13 +166,13 @@ Entry 的语义必须来自模型对真实证据的理解。不得仅依据路�
 
 6. 发生受AOCI管理对象变化时，待其达到本次任务的最终稳定状态后，只调用一次 `aoci_maintain`。不要在每次中间修改后逐文件维护。
 
-7. 若维护结果返回真实语义候选，Host 模型必须基于每个候选绑定的对象和必要证据，独立创作完整标签与F/R/A/S更新。通过 `aoci_update_entry` 一次提交当前机器签发批次的完整候选集合，同时原样保留每项 `source_sha256`、`candidate_id` 与对应domain批次身份。`max_entries`只限制单次请求和原子事务，不限制logical plan、Whole-Index或Managed Scope。`remaining`非零时，在当前批次成功Apply后重新调用Maintain并从新preimage继续；绝不能为满足transport上限缩减Index覆盖或自行截取返回批次。
+7. 若维护结果返回真实语义候选，Host 模型必须基于每个候选绑定的对象和必要证据，独立创作完整标签与F/R/A/S更新。通过 `aoci_update_entry` 一次提交当前机器签发批次的完整候选集合，同时原样保留每项路径与对应domain批次身份；`source_sha256` 与 `candidate_id` 可以省略，由服务端按签发的批次取得。`max_entries`只限制单次请求和原子事务，不限制logical plan、Whole-Index或Managed Scope。`remaining`非零时，在当前批次成功Apply后重新调用Maintain并从新preimage继续；绝不能为满足transport上限缩减Index覆盖或自行截取返回批次。
 
-   没有足够证据且当前布局支持 `aoci_report` 时，使用它而不猜测、套用模板或为消除待办而生成缺乏证据的认知。
+   没有足够证据时不得猜写、套用模板或为消除待办而生成缺乏证据的认知；自0.2.0起 `aoci_report` 不再写入，改由 `aoci_maintain` 的 findings 与 Guide 承载这类不确定性。
 
 8. 必须遵守工具返回的结构化状态和安全边界：
 
-   - `repair_required`：只修复明确命中的候选，再重新提交当前机器签发的完整批次；
+   - `repair_required`：`aoci_maintain` 返回 `status=repair_required` 且 `result=authoring_required` 是领取待创作批次的正常状态（不是失败）；只有 `aoci_update_entry` 返回带 `findings` 的 `repair_required` 才表示写入被拒，此时只修复明确命中的候选并重提当前机器签发的完整批次；
    - `stopped`：结束当前写入尝试并检查 `failed_step`、错误、正式写入证据与Recovery。auto模式下，已证明零写入则记录closure并重新Plan；完整Intent和可证明postimage则Resume；策略要求Rollback且preimage可证明则精确恢复后重新Plan。只有证据不足、第三方正式字节冲突、需要审批或外部动作，或命中其他真实安全边界时，才停止整个用户任务；
    - 冲突、审批、人工裁决、权限和安全信号不得忽略；
    - 已经对齐后不得重复维护或重复写入；`refresh_ready_for_overview` 是checkpoint事实，由Agent决定是否为下一阶段请求普通完整Overview。
