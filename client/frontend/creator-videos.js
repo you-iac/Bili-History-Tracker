@@ -1,5 +1,6 @@
-// creator-videos.js 在 UP 详情内查看关注、扫描投稿和逐条关注；请求代际隔离切换的 UP。
+// creator-videos.js 在 UP 详情内查看关注、扫描投稿和有界批量关注；请求代际隔离切换的 UP。
 // 所有排序在 Agent 对完整已获取集合应用，未完成扫描持续显示部分结果。见 docs/client-catalog.md。
+// 批量仅确认成功后移除卡片，失败项保留并可随本页重试。见 docs/client-batch-follow.md。
 import {renderCards} from './cards.js';
 import {stateLabel} from './view.mjs';
 
@@ -7,6 +8,7 @@ export function initCreatorVideos({api,notify,onAdd,onChanged,onSyncSummaries,im
   const $=id=>document.getElementById(id);
   let uid='',connected=false,working=false,loading=false,sequence=0,lastRead=0,stamp='',scope='followed',sort='published',q='',page=1;
   let result={items:[],page:1,total:0,limit:20},job=null,configured=false,elsewhere=false;
+  let view=0,progress='',followErrors=new Map();
   const running=()=>job?.state==='running'||job?.state==='cancelling';
   function controls(){
     const disabled=!connected||working;
@@ -43,12 +45,12 @@ export function initCreatorVideos({api,notify,onAdd,onChanged,onSyncSummaries,im
     const pending=scope==='discovered'?result.items.filter(item=>!item.followed):[];
     const followPage=$('creator-videos-follow-page');
     followPage.hidden=scope!=='discovered';
-    followPage.textContent=`关注本页（${pending.length}）`;
+    followPage.textContent=progress||`关注本页（${pending.length}）`;
     if(sort==='hot')$('creator-scan-note').textContent+=' 最近热门使用近7日观测增量；新发现投稿暂无历史采样。';
     const nextStamp=JSON.stringify([scope,result.items]);
     if(force||stamp!==nextStamp){
       stamp=nextStamp;
-      renderCards({container:$('creator-videos-rows'),data:result,kind:'video',publicMode:scope==='discovered',button,images,resolveImages:false,
+      renderCards({container:$('creator-videos-rows'),data:result,kind:'video',publicMode:scope==='discovered',button,images,resolveImages:false,followErrors,
         onAdd:(kind,id)=>onAdd(kind,id),
         onRefresh:f=>api(`/api/current/video/${f.id}?refresh=1`),
         onRetry:f=>api(`/api/follows/video/${f.id}/submit`,{method:'POST',body:'{}'}),
@@ -73,28 +75,52 @@ export function initCreatorVideos({api,notify,onAdd,onChanged,onSyncSummaries,im
       if(uid===owner){scope='discovered';page=1;q='';$('creator-videos-query').value='';}
     });
   }
-  // 关注本页：前端串行调用单条关注接口，后端保持一次提交一个。
+  // 固定本次页内ID；每批最多10项，ignored尾项继续，已处理失败项留给下一次显式点击。
   async function followPage(){
     if(!connected||working||loading||scope!=='discovered')return;
-    const pending=result.items.filter(item=>!item.followed).map(item=>item.id);
+    const pending=[...new Set(result.items.filter(item=>!item.followed).map(item=>item.id))];
     if(!pending.length)return;
-    const owner=uid;working=true;controls();
-    const button=$('creator-videos-follow-page');
-    let done=0;const failed=[];
-    for(const id of pending){
-      if(uid!==owner)break;
-      try{await api('/api/follows',{method:'POST',body:JSON.stringify({kind:'video',id})});done++;}
-      catch(error){failed.push({id,message:error.message});}
-      button.textContent=`关注中 ${done}/${pending.length}`;
-      if(uid!==owner)break;
-      await new Promise(resolve=>setTimeout(resolve,100));
+    const owner=uid,token=view,queue=[...pending];working=true;
+    let done=0;
+    const current=()=>uid===owner&&view===token&&connected;
+    try{
+      while(queue.length&&current()){
+        const ids=queue.splice(0,10);
+        progress=`关注中 ${done}/${pending.length}`;
+        $('creator-videos-follow-page').textContent=progress;controls();
+        const succeeded=new Set();
+        try{
+          const data=await api('/api/follows/batch',{method:'POST',body:JSON.stringify({ids,creator_id:owner})});
+          if(!current())break;
+          const entries=data?.results;
+          if(!Array.isArray(entries)||entries.length!==ids.length||entries.some((item,i)=>!item||item.id!==ids[i]||typeof item.ok!=='boolean'||item.ignored&&item.ok)||entries.every(item=>item.ignored))throw Error('批量应答不完整，请重试。');
+          const ignored=[];
+          for(const item of entries){
+            if(item.ignored){ignored.push(item.id);continue;}
+            done++;
+            if(item.ok){succeeded.add(item.id);followErrors.delete(item.id);}
+            else followErrors.set(item.id,item.error||'服务器未确认跟踪，请重试。');
+          }
+          queue.unshift(...ignored);
+        }catch(error){
+          if(!current())break;
+          done+=ids.length;
+          for(const id of ids)followErrors.set(id,error.message);
+        }
+        if(!current())break;
+        result={...result,items:result.items.filter(item=>!succeeded.has(item.id)),total:Math.max(0,result.total-succeeded.size)};
+        progress=`关注中 ${done}/${pending.length}`;
+        render({catalog:result,job,configured,busy_elsewhere:elsewhere},true);
+      }
+      if(current()){
+        try{await onChanged();}catch(error){if(current()){$('creator-videos-error').textContent=error.message;$('creator-videos-error').hidden=false;}}
+        if(current())await load(true);
+      }
+    }finally{
+      working=false;progress='';
+      if(uid)render({catalog:result,job,configured,busy_elsewhere:elsewhere},true);
+      controls();
     }
-    working=false;
-    controls();
-    try{await onChanged();}catch(error){notify(error.message,true);}
-    if(uid===owner)await load(true);
-    if(failed.length)notify(`已关注 ${done} 个，${failed.length} 个失败：${failed[0].message}`,true);
-    else if(done)notify(`已关注本页 ${done} 个视频。`,false);
   }
   for(const value of ['followed','discovered'])$('creator-videos-'+value).addEventListener('click',()=>{scope=value;page=1;load(true);});
   $('creator-videos-sort').addEventListener('change',()=>{sort=$('creator-videos-sort').value;page=1;load(true);});
@@ -110,8 +136,8 @@ export function initCreatorVideos({api,notify,onAdd,onChanged,onSyncSummaries,im
   window.addEventListener('bht-density',event=>density(event.detail));
   return {
     setConnected(value){connected=value;controls();},
-    show(id){sequence++;uid=id||'';scope='followed';sort='published';q='';page=1;stamp='';job=null;result={items:[],page:1,total:0,limit:20};$('creator-videos-panel').hidden=!uid;$('creator-videos-rows').replaceChildren();$('creator-videos-query').value='';$('creator-videos-sort').value=sort;$('creator-videos-error').hidden=true;controls();if(uid)load(true);},
-    leave(){sequence++;uid='';loading=false;$('creator-videos-loading').hidden=true;},
+    show(id){sequence++;view++;followErrors=new Map();progress='';uid=id||'';scope='followed';sort='published';q='';page=1;stamp='';job=null;result={items:[],page:1,total:0,limit:20};$('creator-videos-panel').hidden=!uid;$('creator-videos-rows').replaceChildren();$('creator-videos-query').value='';$('creator-videos-sort').value=sort;$('creator-videos-error').hidden=true;controls();if(uid)load(true);},
+    leave(){sequence++;view++;uid='';loading=false;$('creator-videos-loading').hidden=true;},
     start,
     tick(){if(uid&&connected&&!working&&!loading&&Date.now()-lastRead>2000&&!$('creator-videos-rows').querySelector('details[open]'))return load();}
   };

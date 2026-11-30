@@ -3,7 +3,7 @@ import {compactNumber,signedNumber,detailHref,publishedAt} from './view.mjs';
 
 const statusNames={ok:'观测正常',running:'正在采集',pending:'等待采集',recovered:'已恢复',stale:'数据较旧',paused:'已暂停',unavailable:'暂不可用',not_recorded:'尚未记录'};
 export function cardStatus(item) {return item?statusNames[item.status]||(item.metadata_source?'当前资料已获取':item.tracking?'服务器跟踪中':'未在公共跟踪'):'待获取资料';}
-export function renderCards({container,data,kind,publicMode,button,images,onAdd,onRefresh,onRetry,onRemove,onScan,resolveImages=true}) {
+export function renderCards({container,data,kind,publicMode,button,images,onAdd,onRefresh,onRetry,onRemove,onScan,resolveImages=true,followErrors}) {
   const node=(tag,text,className)=>{const el=document.createElement(tag);if(text!=null)el.textContent=text;if(className)el.className=className;return el;};
   const fragment=document.createDocumentFragment();
   for(const follow of data.items) {
@@ -43,6 +43,7 @@ export function renderCards({container,data,kind,publicMode,button,images,onAdd,
     card.append(top,title,identity,basic,stats,extra);
     if(!publicMode&&follow.current?.available){const current=follow.current;card.append(node('small',`${current.source==='platform'?'平台资料':'服务器最后记录'} · ${current.item.observed_at?new Date(current.item.observed_at).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'}):'观测时间未知'}`,'muted'));}
     if(!publicMode&&follow.last_error)card.append(node('p',follow.last_error,'follow-error'));
+    if(!followed&&followErrors?.has(follow.id))card.append(node('p',followErrors.get(follow.id),'follow-error'));
     card.append(actions);
     card.addEventListener('click',event=>{if(!event.target.closest('a,button,summary,details,input,select')&&!getSelection()?.toString())title.click();});
     fragment.append(card);

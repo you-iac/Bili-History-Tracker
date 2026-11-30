@@ -5,6 +5,7 @@
 // 自动关注、公开查询和退避队列见 docs/client-workspace.md；独立详情与匹配缓存见 docs/client-catalog.md；图片地址缓存见 docs/client-launch-media.md。
 // 正常Agent注入CurrentSource，当前资料本地查询、历史批读与UP本地汇总见 docs/local-first-metadata.md。
 // 平台优先、服务器资料回退和并发约定见 detail_sources.go 与 docs/client-detail-data-sources.md。
+// 关注本页在服务器确认后才保存个人关注，独立于单条本地优先流程，见 batch.go 与 docs/client-batch-follow.md。
 package library
 
 import (
@@ -100,6 +101,8 @@ type Service struct {
 	client                *remote.Client
 	state                 state
 	inFlight              map[string]bool
+	batchRequests         map[string]*batchFollowCall
+	batchUncertain        map[string]bool
 	wake                  chan struct{}
 	interactions          InteractionSource
 	interactionWake       chan struct{}
@@ -109,6 +112,8 @@ type Service struct {
 func New(store Storage, client *remote.Client, sources ...CurrentSource) (*Service, error) {
 	s := &Service{store: store, client: client, state: state{Version: 1, Follows: []Follow{}}, inFlight: map[string]bool{}, wake: make(chan struct{}, 1), interactionWake: make(chan struct{}, 1), imageCalls: map[string]*imageCall{}, imageErrors: map[string]imageFailure{}, imageSlots: make(chan struct{}, 4), summaryCalls: map[string]*summaryCall{}}
 	s.currentCache = map[string]currentRecord{}
+	s.batchRequests = map[string]*batchFollowCall{}
+	s.batchUncertain = map[string]bool{}
 	s.currentCalls = map[string]*currentCall{}
 	if len(sources) > 0 {
 		s.current = sources[0]
@@ -244,6 +249,7 @@ func (s *Service) Configure(input string) error {
 	err = s.save(next)
 	if err == nil {
 		s.serverEpoch++
+		clear(s.batchUncertain)
 		clear(s.detailCurrentFailures)
 		clear(s.imageErrors)
 		select {
@@ -272,11 +278,16 @@ func (s *Service) Add(kind, input string) (Follow, error) {
 	f := Follow{Identity: rand.Text(), Kind: kind, ID: id, AddedAt: time.Now().UTC(), Pending: true}
 	next := s.copyState()
 	next.Follows = append(next.Follows, f)
-	return f, s.save(next)
+	err = s.save(next)
+	if err == nil {
+		s.cancelBatchFollow(kind, id)
+	}
+	return f, err
 }
 func (s *Service) Remove(kind, id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.cancelBatchFollow(kind, id)
 	next := s.copyState()
 	for i, f := range next.Follows {
 		if f.Kind == kind && f.ID == id {

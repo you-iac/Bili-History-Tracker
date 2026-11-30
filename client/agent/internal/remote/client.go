@@ -324,12 +324,7 @@ func (c *Client) call(ctx context.Context, base, method, path string, body any, 
 			if retry < time.Second {
 				retry = time.Second
 			}
-			c.mu.Lock()
-			until := time.Now().Add(retry)
-			if until.After(c.next) {
-				c.next = until
-			}
-			c.mu.Unlock()
+			c.cooldown(retry)
 		}
 		return &Error{Message: message, Status: status, Code: code, Stage: failure.Stage, Outcome: failure.Outcome, Target: failure.Target, RetryAfter: retry}
 	}
@@ -337,6 +332,15 @@ func (c *Client) call(ctx context.Context, base, method, path string, body any, 
 		return &Error{Message: "服务器数据格式不兼容，请更新 backend。", Status: 502, Stage: "transport", Outcome: transportOutcome}
 	}
 	return nil
+}
+
+// cooldown 让逐项业务限流与整个HTTP请求的限流共用同一发送门。
+func (c *Client) cooldown(retry time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if until := time.Now().Add(retry); until.After(c.next) {
+		c.next = until
+	}
 }
 func (c *Client) Test(ctx context.Context, base string) error {
 	var page struct {
