@@ -14,6 +14,14 @@
 
 ## 模块导航与维护约定
 
+公开只读详情使用 [details.go](../backend/internal/publicview/details.go) 的 `ServeDetail` 和 [detail.mjs](../backend/internal/publicview/assets/detail.mjs)，复用 [Agent纯展示资源](../client/frontend/assets.go) 的 `ReadOnlyFiles`，数据仍走既有 storage 只读接口。路由、资源依赖和导航性能证据见 [详情设计](public-details.md)，回归见 [外壳与共享资源](../backend/internal/publicview/details_test.go)、[只读请求](../backend/internal/publicview/detail_test.mjs)。
+
+公开只读详情使用 [details.go](../backend/internal/publicview/details.go) 的 `ServeDetail` 和 [detail.mjs](../backend/internal/publicview/assets/detail.mjs)，复用 [Agent纯展示资源](../client/frontend/assets.go) 的 `ReadOnlyFiles`，数据仍走既有 storage 只读接口。路由、资源依赖和导航性能证据见 [详情设计](public-details.md)，回归见 [外壳与共享资源](../backend/internal/publicview/details_test.go)、[只读请求](../backend/internal/publicview/detail_test.mjs)。
+
+8181 根路径现在由独立 `publicview` 提供公开只读总览；页面只接受 storage 读取接口，后台仍由 admin 管理。入口协商、数据口径与缓存边界见 [公开总览](public-overview.md)。
+
+公开页的局部读取和模板在 [sections.go](../backend/internal/publicview/sections.go) 的 `ServeSection/sectionQuery` 与 [三个子模板](../backend/internal/publicview/templates/creators.html)，[navigation.js](../backend/internal/publicview/assets/navigation.js) 负责参数合并、独立请求、历史和错误恢复。回归见 [独立读取及缓存](../backend/internal/publicview/sections_test.go)、[导航协议](../backend/internal/publicview/navigation_test.cjs)。入口和写入边界沿用 publicapi，不引入 admin 依赖。
+
 下表链接均相对于本文件所在的 `docs/` 目录，可在支持本地 Markdown 链接的查看器中打开对应代码。代码文件的模块注释反向注明本文档位置，文档路径以仓库根目录为基准。
 
 | 模块或独立职责 | 功能与边界 | 实现入口与关键符号 | 相关测试 |
@@ -34,7 +42,8 @@
 | 持久化 | 打开 SQLite、执行迁移、计算内容指纹、保存适配器快照、读写五表和调度目标；不记录过滤规则版本 | [db.go](../backend/internal/storage/db.go)、[fingerprint.go](../backend/internal/storage/fingerprint.go)、[repo.go](../backend/internal/storage/repo.go)、[0003 迁移](../backend/internal/storage/migrations/0003_drop_video_snapshot_version.sql)、[0004 迁移](../backend/internal/storage/migrations/0004_observation_status.sql) | [storage_test.go](../backend/internal/storage/storage_test.go)、[creator_test.go](../backend/internal/storage/creator_test.go)、[migration_test.go](../backend/internal/storage/migration_test.go) |
 | 查询与调度 | 执行目标查询、经作者归属验证的显式视频导入、日志、到期调度；作者采集不自动关注视频 | [tracker.go](../backend/internal/tracker/tracker.go)、[ingest.go](../backend/internal/tracker/ingest.go) 的 `IngestVideo`、`persistVideo`、[scheduler.go](../backend/internal/tracker/scheduler.go)、[log.go](../backend/internal/tracker/log.go) | [tracker_test.go](../backend/internal/tracker/tracker_test.go)、[ingest_test.go](../backend/internal/tracker/ingest_test.go) |
 | 观察台（本地后台） | 8182 信息看板、对象详情、关注管理与作者视频选择；常规页面读本地，发现只读，显式导入才采集 | [pages.go](../backend/internal/admin/pages.go)、[views.go](../backend/internal/admin/views.go)、[server.go](../backend/internal/admin/server.go)、[templates](../backend/internal/admin/templates)、[assets](../backend/internal/admin/assets) | [pages_test.go](../backend/internal/admin/pages_test.go)、[chart_test.cjs](../backend/internal/admin/chart_test.cjs) |
-| 看板查询 | 概览统计、内容库分页、日指标、版本动态与快照读取；只读本地，不返回整份 payload | [dashboard.go](../backend/internal/storage/dashboard.go) 的 `Catalog`、`Summary`、`Metrics`、`Versions`、`ReadSnapshot` | [dashboard_test.go](../backend/internal/storage/dashboard_test.go) |
+| 看板查询 | 概览统计、内容库分页、日指标、版本动态与快照读取；只读本地，异常过滤参与计数与分页 | [dashboard.go](../backend/internal/storage/dashboard.go) 的 `Catalog`、`Summary`、`Metrics`、`Versions`、`CollectionSeries`、`ReadSnapshot` | [dashboard_test.go](../backend/internal/storage/dashboard_test.go)、[公开异常分类](../backend/internal/storage/public_overview_test.go) |
+| 公开只读总览 | 独立单页、公开投影、有界缓存和静态资源；只依赖 storage 读取，不导入 admin 或写入能力 | [server.go](../backend/internal/publicview/server.go) 的 `Reader/New/ServeHTTP`、[data.go](../backend/internal/publicview/data.go)、[模板](../backend/internal/publicview/templates/overview.html)、[模块说明](../backend/internal/publicview/README.md) | [投影与缓存](../backend/internal/publicview/server_test.go)、[图表](../backend/internal/publicview/chart_test.cjs)、[HTTP 兼容及副作用](../backend/internal/publicapi/page_test.go) |
 | 单目标详情查询 | 按目标限定资料和指标窗口；公共详情复用一次摘要并重新确认任务状态，见 [性能与列表分析](detail-query-performance.md) | [content.go](../backend/internal/storage/content.go) 的 `Content`、[response.go](../backend/internal/publicapi/response.go) 的 `targetStatusWithContent` | [字段与窗口](../backend/internal/storage/content_test.go)、[请求内复用](../backend/internal/publicapi/detail_query_test.go)、[基准与执行计划](../backend/internal/storage/content_benchmark_test.go) |
 | 本地当前资料与批量历史 | 当前资料本地查询；服务器提供指定ID的变化、版本与失败兜底；UP汇总只用本地关注，见 [职责与协议](local-first-metadata.md) | [本地适配器](../client/agent/internal/bilibili/metadata.go) 的 `Current`、[组合服务](../client/agent/internal/library/current.go)、[本地汇总](../client/agent/internal/library/local_stats.go)、[历史存储](../backend/internal/storage/client_history.go)、[轻量目录](../backend/internal/storage/catalog_identity.go)、[公共路由](../backend/internal/publicapi/client_history.go) | [本地回归](../client/agent/internal/library/current_test.go)、[存储回归](../backend/internal/storage/client_history_test.go)、[目录回归](../backend/internal/storage/catalog_identity_test.go)、[接口回归](../backend/internal/publicapi/client_history_test.go) |
 | 客户端共享运行 | 控制台与桌面复用扫描、本地关注和远程接入，只监听回环；取消、请求登记、后台等待和目录释放统一收尾 | [runtime.go](../client/agent/internal/app/runtime.go) 的 `Start/Shutdown`、[控制台](../client/agent/cmd/agent/main.go)、[Agent说明](../client/agent/README.md) | [运行与退出测试](../client/agent/internal/app/runtime_test.go)、[关注接入验证](client-library.md#验证) |
@@ -68,7 +77,7 @@
 
 已实现多人共用公共数据、各自 Agent 保存私人关注的基本接入：按标识读取公共资料与历史，提交目标经验证后加入跟踪，已有目标直接复用；本地取消不停止公共任务。8182只提供本机管理；8181已提供简单限流，不使用访问令牌，长期目标预算和完整公共准入仍待实现。本地下载、评论/弹幕等后续能力见 [协作设计](client-server-architecture.md)。
 
-当前8181由独立`publicapi`提供库/详情/版本JSON、精确状态与验证后跟踪申请，同时保留原实时查询API；所有8181请求共用滚动每秒次数和在途上限。8182取消Agent协议，`/api/*`不再提供，管理页面内部请求改为`/manage/...`。批量只处理前N项、逐项应答且不排队尾部；未增加访问令牌或长期目标预算，见[公共接口](public-api.md)。
+当前8181由`publicapi`分发公开只读总览、库/详情/版本JSON、精确状态与验证后跟踪申请，同时保留原实时查询API。动态页面及API共用滚动每秒次数和在途上限，公开页白名单内嵌资源独立缓存；根JSON兼容与别名见[公开总览](public-overview.md)。8182取消Agent协议，`/api/*`不再提供，管理页面内部请求改为`/manage/...`。批量只处理前N项、逐项应答且不排队尾部；未增加访问令牌或长期目标预算，见[公共接口](public-api.md)。
 
 新增或移动模块、变更接口或职责时，同步更新上述导航及相关章节。定位实现优先使用文件链接和符号名，避免固定行号随着代码调整而失效。具体要求见 [AGENTS.md](../AGENTS.md)。
 

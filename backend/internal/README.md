@@ -41,6 +41,7 @@
 | `discovery` | 作者视频融合、关注过滤、分页与导入任务 | [README](discovery/README.md) |
 | `admin` | 8182 观察台页面、详情与命令 | [README](admin/README.md) |
 | `publicapi` | 8181公共路由、共享限流和有界目标申请 | [README](publicapi/README.md) |
+| `publicview` | 独立公开只读单页，复用 storage 查询 | [README](publicview/README.md) |
 | `httpapi` | 8181保留的实时查询内核，由publicapi挂载 | [README](httpapi/README.md) |
 
 入口与组装见 [backend/cmd/server/README.md](../cmd/server/README.md)。
@@ -52,11 +53,12 @@
 - 入口层（`admin`、`publicapi`、`httpapi`）只依赖用例层或契约层；
 - `tracker` 依赖 `source` 与 `storage`；`discovery` 通过小接口调用本地读取和 tracker 的发现、导入能力；
 - `storage` 依赖 `source` 的数据类型；
+- `publicapi` 组装 `publicview`，后者只依赖 storage 读模型，不依赖 admin、tracker 或 discovery；
 - `provider/*` 只依赖 `source`；
 - 任何包都不反向依赖 `cmd/server`，组装集中在入口。
 
 ## 数据流向
 
 - 写：`publicapi` → `tracker` → `storage`；`admin` → `tracker` → `storage`；`scheduler` → `tracker` → `storage`。
-- 读：`publicapi` → `storage` / `httpapi` → `source`；常规页面 `admin` → `storage`；作者可添加视频 `admin` → `discovery` → `storage` / `tracker` → `source`。
+- 读：公开总览 `publicapi` → `publicview` → `storage`；JSON `publicapi` → `storage` / `httpapi` → `source`；常规页面 `admin` → `storage`；作者可添加视频 `admin` → `discovery` → `storage` / `tracker` → `source`。
 - 上游：所有取数最终经 `source` 分发到 `provider/bilibili`。

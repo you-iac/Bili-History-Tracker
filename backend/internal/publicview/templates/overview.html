@@ -1,0 +1,26 @@
+{{define "overview"}}<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><meta name="description" content="浏览已记录的 UP 主、内容变化与最近视频访问情况。"><title>信息总览 · Bili 观察台</title><link rel="stylesheet" href="{{.CSS}}"><script src="{{.JS}}" defer></script><script src="{{.NavigationJS}}" defer></script></head>
+<body><a class="skip" href="#main">跳到主要内容</a>
+<svg class="icon-defs" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><symbol id="i-video" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="4"/><path d="m10 9 5 3-5 3z"/></symbol><symbol id="i-people" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20v-3a6 6 0 0 1 12 0v3m1-15a3 3 0 0 1 0 6m3 9v-3a6 6 0 0 0-2-4"/></symbol><symbol id="i-trend" viewBox="0 0 24 24"><path d="m3 17 6-6 4 4 8-10m-7 0h7v7"/></symbol><symbol id="i-alert" viewBox="0 0 24 24"><path d="m12 3 10 18H2zM12 9v5m0 3v1"/></symbol><symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></symbol></svg>
+<header class="topbar"><div class="topbar-inner"><a class="brand" href="/"><span class="brand-mark">B</span><span>Bili <b>观察台</b></span></a><nav aria-label="页内导航"><a href="#overview">总览</a><a href="#creators">UP 主</a><a href="#updates">内容更新</a><a href="#availability">访问情况</a></nav><span class="readonly"><svg><use href="#i-lock"/></svg>公开浏览</span></div></header>
+<main id="main" class="main">
+<section class="hero" id="overview"><div><span class="eyebrow">PUBLIC CONTENT OBSERVATORY</span><h1>每一次变化，都有迹可循。</h1><p>浏览已记录的内容，回看时间留下的变化。</p></div>{{if not .FetchedAt.IsZero}}<div class="snapshot"><span>本次数据更新于</span><strong>{{fetched .FetchedAt}}</strong><small>北京时间 · 已保存的公开记录</small></div>{{end}}</section>
+{{if .Error}}<section class="panel empty error" role="alert"><svg><use href="#i-alert"/></svg><h2>{{.Error}}</h2><p>你可以重新打开信息总览，稍后再查看。</p><a class="button" href="/">返回总览</a></section>{{else}}
+<section class="stats" aria-label="记录概况">
+<a class="stat" href="#collection"><span class="stat-top">已记录视频<span class="stat-icon blue"><svg><use href="#i-video"/></svg></span></span><strong>{{exact .VideosCount}}</strong><span class="stat-caption">持续积累的内容档案</span></a>
+<a class="stat" href="#creators"><span class="stat-top">已记录 UP 主<span class="stat-icon violet"><svg><use href="#i-people"/></svg></span></span><strong>{{exact .CreatorsCount}}</strong><span class="stat-caption">含视频记录中发现的作者</span></a>
+<a class="stat" href="#updates"><span class="stat-top">近 7 日内容更新<span class="stat-icon green"><svg><use href="#i-trend"/></svg></span></span><strong>{{exact .UpdatesCount}}</strong><span class="stat-caption">新增版本，不含首次收录</span></a>
+<a class="stat" href="{{.AvailabilityURL}}" data-public-param="issue" data-public-target="availability"><span class="stat-top">访问异常视频<span class="stat-icon amber"><svg><use href="#i-alert"/></svg></span></span><strong>{{exact .UnavailableCount}}</strong><span class="stat-caption">最近查询未找到或访问受限</span></a>
+</section>
+<div class="overview-grid">
+<section class="panel collection" id="collection"><div class="panel-heading"><div><h2>记录规模</h2><p>累计已记录视频 · 最近 14 日</p></div><span class="tag">UTC 日统计</span></div><div class="collection-number"><strong>{{exact .VideosCount}}</strong><span>条视频，留下了时间的记录</span></div><div class="legend"><i></i>累计视频数</div><div class="chart" data-chart data-series="{{.SeriesJSON}}" aria-label="最近14日累计视频记录"><p class="chart-empty">每日记录规模可在下方统计中查看。</p></div><details class="chart-table"><summary>查看每日统计</summary><table><thead><tr><th>UTC 日期</th><th>累计视频</th></tr></thead><tbody>{{range .Series.Points}}<tr><td>{{utcDate .At}}</td><td>{{exact .Value}}</td></tr>{{else}}<tr><td colspan="2">暂无记录。</td></tr>{{end}}</tbody></table></details><p class="note">仅统计本站已经保存的内容，不补造收录前的数据。</p></section>
+{{template "creators" .}}
+</div>
+{{template "updates" .}}
+{{template "availability" .}}
+{{end}}
+<footer><span>Bili 观察台 · 让变化有迹可循</span><span>仅供浏览 · 数据范围以本站记录为准</span></footer>
+</main></body></html>{{end}}
+{{define "pager"}}{{if .Total}}<nav class="pagination" aria-label="列表分页"><span>共 {{exact .Total}} 条 · {{.Page}} / {{.Pages}} 页</span><div>{{if .Previous}}<a data-public-param="{{.Param}}" href="{{.Previous}}">上一页</a>{{else}}<span aria-disabled="true">上一页</span>{{end}}{{if .Next}}<a data-public-param="{{.Param}}" href="{{.Next}}">下一页</a>{{else}}<span aria-disabled="true">下一页</span>{{end}}</div></nav>{{end}}{{end}}
+
+{{define "section-status"}}<div class="section-status" role="status" aria-live="polite"><span data-status-text></span><button type="button" data-section-retry hidden>重试</button><a data-section-fallback hidden>重新打开</a></div>{{end}}
