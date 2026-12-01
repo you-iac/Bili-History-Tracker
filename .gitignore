@@ -2,6 +2,7 @@
 /backend/bin/
 /backend/coverage.out
 /client/bin/
+/client/*.exe
 /client/.cache/
 /client/coverage.out
 /client/agent/cmd/client/*.syso
@@ -16,3 +17,6 @@
 # AOCI agent host integration (machine-bound; do not commit)
 .codex/config.toml
 .codex/config.toml.backup.*
+
+# DSH host integration (local plugin bundles; do not commit)
+.dsh/
