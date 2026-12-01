@@ -100,7 +100,7 @@ func main() {
 	defer func() { _ = queryLog.Close() }()
 
 	trk := tracker.New(store, queries, queryLog, "bilibili")
-	scheduler := tracker.NewScheduler(trk, store, queryLog, 30*time.Second, 10)
+	scheduler := tracker.NewScheduler(trk, store, queryLog, 30*time.Second, 20)
 
 	adminHandler, err := admin.New(store, trk, queryLog, "bilibili")
 	if err != nil {
