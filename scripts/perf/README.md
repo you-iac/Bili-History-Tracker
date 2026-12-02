@@ -1,5 +1,7 @@
 # Agent 视角的服务器吞吐压测
 
+本目录也提供独立的 [B站上游有界测量](#b站上游有界测量) 与数据库规模的离线调度模拟；它们与下文的 8181 服务吞吐分开统计。
+
 [load_test.py](load_test.py) 使用 Python 3.10+ 标准库，模拟多个 Agent 同时访问 8181 公共 API。默认只读取现有资料，不修改服务器数据。协议与流程依据 [remote 客户端](../../client/agent/internal/remote/client.go) 和 [关注核对](../../client/agent/internal/library/reconciliation.go)，相关设计见 [公共应答](../../docs/public-response.md)。回归入口为 [test_load_test.py](test_load_test.py)。
 
 这里测量的是服务器面向活跃 Agent 的请求和业务操作吞吐。它不启动真实 Agent、不读写个人库、不模拟本地缓存命中、图片加载、分钟级后台调度或完整重试队列，不能直接换算成在线用户数。容量模式还去掉客户端节流，避免把客户端启动速度当成服务器上限。
@@ -193,3 +195,71 @@ python scripts/perf/load_test.py --help
 ```
 
 退出码 0 表示负载执行并生成统计，不代表业务零失败；参数/预检失败、压测器内部错误或没有完成任何 HTTP 请求返回 2。真实容量需要在目标 VM 上运行，模拟服务测试不提供性能结论。
+
+## B站上游有界测量
+
+[bilibili_probe.go](bilibili_probe.go) 直接读取匿名视频资料接口 `/x/web-interface/view`，不经过 8181、不加载 Cookie、不改变服务器数据库或跟踪周期。它只使用导出的已启用、最近查询正常的视频 ID，不保存响应 payload。UP 主、发现接口、登录态、不同出口和不同时间窗口必须分别验证，不能从这一个接口推导整个 B站的统一最大频率。
+
+工具只依赖 Go 标准库；可直接运行源文件，也可构建后把单个 Linux/Windows 可执行文件放到需要测量的出口。离线模型 [scheduler_simulation.cjs](scheduler_simulation.cjs) 使用 Node.js 18+ 标准库，不发送网络请求。两者使用同一份数据库只读导出 JSON，原始快照不由工具打开或迁移。
+
+### 从副本导出目标
+
+以下命令从项目 `backend/` 目录、Linux shell 执行；数据库路径替换为实际副本。`sqlite3` 仅用于导出，不是测量二进制的运行依赖。JSON 使用 UTF-8 无 BOM；Windows PowerShell 5 的默认重定向编码不能直接用于该文件。
+
+```bash
+sqlite3 -readonly -json data/bht-diagnose.db "SELECT target_type AS kind,target_id AS id,enabled,interval_seconds AS interval,COALESCE(next_run_at,0) AS next,COALESCE(last_run_at,0) AS run,COALESCE(last_success_at,0) AS success,COALESCE(last_failure_at,0) AS failureAt,last_result AS result FROM tracking_targets WHERE platform='bilibili';" > data/probe-targets.json
+```
+
+工具会再次验证视频 ID、启用状态和最近结果，去重后要求至少 400 个正常视频，固定随机种子取样，避免反复请求单个热目标。目标 JSON、二进制和原始结果留在已忽略的 `data/`、`bin/`，不提交私人目标池。
+
+### 先检查参数，再做显式真实测量
+
+默认是零网络请求的预检，`-live` 才会访问真实接口：
+
+```bash
+go run ../scripts/perf/bilibili_probe.go -targets data/probe-targets.json -out bin/upstream-probe/report.json
+go run ../scripts/perf/bilibili_probe.go -live -targets data/probe-targets.json -out bin/upstream-probe/report.json -max-count 55 -concurrency 4 -recovery-budget 10m
+```
+
+也可按用户指定直接测高档位，不重复低档升压：
+
+```bash
+go run ../scripts/perf/bilibili_probe.go -live -targets data/probe-targets.json -out bin/upstream-probe/direct-60-90.json -counts '60,90' -concurrency 32 -continue-network-errors -post-load-checks -recovery-budget 10m
+```
+
+每档固定 30 秒，默认从 10 次起每档加 5，默认最高 60 次/30秒；`-counts` 可以指定直接测试的递增档位，单档最高 90 次/30秒（平均 3 次/秒），所有档位与探测合计仍受 400 次预算限制。并发上限可选 1 至 32，单次请求预算 10 秒，响应上限 2 MiB，后两项与当前 Provider 对齐。较大的客户端执行槽用于防止慢响应挡住计划发送，不改变均匀发起速率；不在窗口后补发错过的请求，不自动重试或更换出口。
+
+每次运行先做一次单请求基线；基线不成功时不开始升压。遇 HTTP 429、明确频控业务码、HTTP 401/403/412 或指定访问受限业务码，立即停止新的升压请求并取消同轮在途；报告区分 `rate_limited` 与 `access_restricted`。默认网络/正文读取失败也停止后续档位；显式选择 `-continue-network-errors` 时，只有本档实际发满且错误仅为传输/正文读取失败才允许继续既定档位，所有超时仍完整计入失败。身份不匹配、资源错误、其他 API 错误、客户端发不满或访问受限始终停止，不把它们冒充已找到限流阈值。
+
+### 窗口与恢复口径
+
+- `sent` 是在本档 30 秒内实际启动的客户端 HTTP 操作数，不证明服务端实际收到的数量；`skipped_busy` 是因执行槽不足跳过的计划槽。计划次数不等于实际吞吐，工具不做应用层自动重试。
+- `successful_in_window`、`successful_per_second` 只统计窗口内完成的业务成功。末尾请求跨窗口完成单独记录为 `drain_seconds`，全部成功数和含收尾的成功速率分别报告，不能把成功收尾当成上游失败。
+- `stable` 表示本档启动计划全部达成、响应全部成功且未被限制；不表示所有响应都在 30 秒内完成，也不表示长时间稳定或生产出口已经验证。
+- `highest_stable_count_per_30s` 是本次样本中完整成功的最高发送档位，不能命名为 B站最大容量；测试封顶未受限时只得到当前范围的下界。
+- 明确受限后不再升压。恢复观察最多 10 分钟，计划在限制后约 1/2/5/10 分钟各做一次单请求探测，同时遵守有效 `Retry-After` 并保证相邻探测至少一分钟。服务端要求更长等待时，直接记录观察窗口不足，不提前请求。
+- 连续两次稀疏探测成功只表示低频访问已恢复，不证明原速率或最高容量已经恢复；没有观察到限流时，恢复行为记为“不适用/未观测”，不补造结论。
+- `-post-load-checks` 在没有明确受限的负载结束后约 1/2 分钟各查询一次对照目标，用来观察后续是否仍可访问。结果单独记为 `post_load_checks`，不能命名为“限流恢复”；对照中如首次出现明确限制，才转入上述恢复观察。任何有效服务端等待都优先于探测计划。
+- 单次命令总请求有不超过 400 的参数约束；多次复测需合计请求预算、记录各自参数与原因，不能把不同配置拼成一次连续实验。
+- 只跟踪 API 业务码、HTTP 状态、身份、时间、字节数和延迟，不跟随重定向，不处理验证码或更换身份来继续测试。
+
+报告每轮落盘，进度输出为简短 JSON 行。UTC 偏移为 `+08:00` 的时间用于与本次计划及服务器日志对应。命令正常退出也可能是网络或限制导致的有序停止，必须读取 `outcome`、各档实际数量和 `recovery_outcome`。
+
+若使用已构建的 `bilibili-probe-linux-amd64`，在服务器上直接运行同样参数即可，无需安装 Go。必须另外记录服务器原本的后台采集等背景流量；测试请求不等于该出口的全部出站量。本工具不停止业务服务，也不读取生产 Cookie。
+
+### 数据库规模的虚拟时间对照
+
+```bash
+node ../scripts/perf/scheduler_simulation.cjs --targets data/probe-targets.json --out bin/upstream-probe/simulation.json
+```
+
+模型从原调度字段开始模拟 24 小时：对比固定 10次/30秒、按需求增加配额，以及一个假设上游只能接受 30次/30秒并暂停 120 秒的场景。每目标虚拟服务时间固定 0.3 秒，原有长期失败目标保持失败；输入要求本次数据库相同的统一 3 小时基础周期。模型校验目标不丢失、源数据不被修改、同事件不重复减半和有效周期不超过 12 小时。
+
+这些是假设条件下的设计实验，不是 B站限流模型或生产调度器实现。实际平台可能按接口、IP、账号、滑动窗口或其他条件限制，不能用模拟结果回答真实恢复时间；完整混合周期、生命周期和实际调度实现验收仍见 [计划](../../PLANs/2026-12-01-server-scheduler-backlog.md)。
+
+本地 HTTP 桩回归不访问 B站：
+
+```bash
+go test ../scripts/perf/bilibili_probe.go ../scripts/perf/bilibili_probe_test.go
+go vet ../scripts/perf/bilibili_probe.go
+```

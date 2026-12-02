@@ -29,6 +29,7 @@
 | 详情数据来源与回退 | Agent平台当前资料与服务器历史独立；基础2次SQL，平台失败回退额外1次，历史按需 | [平台适配](../client/agent/internal/bilibili/metadata.go) 的 `Current`、[Agent编排](../client/agent/internal/library/detail_sources.go) 的 `Current/History`、[公共接口](../backend/internal/publicapi/detail_sources.go)、[精确存储](../backend/internal/storage/detail_sources.go)、[前端独立读取](../client/frontend/detail-sources.mjs)；见 [设计](client-detail-data-sources.md) | [SQL计数与索引](../backend/internal/storage/detail_sources_test.go)、[回退缓存](../client/agent/internal/library/detail_sources_test.go)、[真实Agent浏览器桩联调](../client/agent/internal/httpapi/detail_browser_test.go)、[本机对照](performance-detail-optimization-2026-11-19.md) |
 | 性能诊断 | 默认关闭的独立回环 pprof 入口，按需 CPU/内存/阻塞/锁/trace 采样，不挂载到业务端口 | [profiling.go](../backend/cmd/server/profiling.go) 的 `profilingOptions/newProfilingServer`；使用与火焰图见 [性能诊断](performance-profiling.md) | [配置、采样数据与路由隔离](../backend/cmd/server/profiling_test.go) |
 | Agent 视角吞吐压测 | 默认按 ID 读取详情，支持类型筛选和固定目标；保留混合读取、独立 HTTP 基线与申请诊断，区分业务成功、限流和收尾 | [load_test.py](../scripts/perf/load_test.py) 的 `run_load/run_operation`，见 [测量口径与用法](../scripts/perf/README.md) | [协议、统计、详情目标隔离与 HTTP 连接复用回归](../scripts/perf/test_load_test.py) |
+| 上游配额测量与调度模拟 | 以只读导出的目标池做30秒分档匿名视频查询，受限即停且仅稀疏观察恢复；离线模型对照固定配额和临时周期降级，不修改生产调度 | [bilibili_probe.go](../scripts/perf/bilibili_probe.go) 的 `measure/query/recoverLowRate`、[scheduler_simulation.cjs](../scripts/perf/scheduler_simulation.cjs) 的 `simulate/transitionOnLimit`，见 [口径与用法](../scripts/perf/README.md#b站上游有界测量) | [业务身份、限流停发、冷却解析与收尾边界回归](../scripts/perf/bilibili_probe_test.go)；[设计及副本诊断](../PLANs/2026-12-01-server-scheduler-backlog.md) |
 | 服务启动 | 组装数据源和查询服务、读取配置、管理 HTTP 服务生命周期；公共入口默认监听所有 IPv4 网卡，管理入口默认本机 | [main.go](../backend/cmd/server/main.go) 的 `main/listenAddresses` | [main_test.go](../backend/cmd/server/main_test.go)（监听配置与限额）、[shutdown_linux_test.go](../backend/cmd/server/shutdown_linux_test.go)（Linux 空闲服务信号入口）；启动与查询见本文命令 |
 | 通用查询层 | 定义统一数据与错误，按平台和能力分发；平台格式校验交给适配器 | [source.go](../backend/internal/source/source.go) 的 `Provider`、`CreatorProvider`、`Service` | [source_test.go](../backend/internal/source/source_test.go) |
 | 实时查询内核 | 保留原实时平台查询，由publicapi统一挂载与限流 | [handler.go](../backend/internal/httpapi/handler.go) 的 `Querier`、`New` | [handler_test.go](../backend/internal/httpapi/handler_test.go) |
@@ -178,7 +179,7 @@ go run ./cmd/server
 
 添加 UP 主只查询并关注作者资料，不自动关注视频。用户浏览统一作者视频列表时，`discovery` 融合本地记录和平台发现、去重并排除已关注项；B站适配器使用公开目录和成员接口，不附带 Cookie、不调用空间投稿列表。勾选提交或点击“一键添加全部”后，由后台任务继续枚举并复用 `tracker.IngestVideo` 校验作者、保存与关注。失败页只按适配器策略有限重试，最终不完整时保留成功结果并等待显式恢复。旧 `VideoLister` 保留兼容代码，新链路只使用 `CreatorVideoPager`。
 
-调度器每 30 秒检查一次到期目标，按 `next_run_at` 顺序串行执行，每轮最多 10 个。执行完成后把 `next_run_at` 推后一个间隔（默认 3 小时）；失败也推进，避免反复重试。网络请求在事务外完成，成功后才写入数据库。
+服务入口将调度器配置为每 30 秒检查一次到期目标，按 `next_run_at` 顺序串行执行，每轮最多 20 个。这个数量限制自动调度的目标批次，不是每秒上游请求数；公共 API 的 `BHT_API_RPS` 单独限制入站请求。执行完成后把 `next_run_at` 推后一个间隔（默认 3 小时）；失败也推进，避免反复重试。网络请求在事务外完成，成功后才写入数据库。
 
 ```mermaid
 flowchart TD
