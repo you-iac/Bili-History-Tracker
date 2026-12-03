@@ -69,6 +69,7 @@ var _ source.Provider = (*Provider)(nil)
 // Provider 持有可并发复用的 HTTP 客户端，实现视频查询和可选的作者资料查询能力。
 // cookie 来自 BHT_BILI_COOKIE，仅用于访问需要登录态的投稿列表接口。
 type Provider struct {
+	control      RequestControl
 	client       *http.Client
 	cookie       string
 	listMu       sync.Mutex
@@ -79,8 +80,13 @@ type Provider struct {
 // New uses a dedicated HTTP client. The adapter never supplies login cookies
 // unless the operator configured BHT_BILI_COOKIE, retries requests, or follows
 // redirects to alternative data sources.
-func New() *Provider {
+func New(control ...RequestControl) *Provider {
+	var gate RequestControl
+	if len(control) > 0 {
+		gate = control[0]
+	}
 	return &Provider{
+		control: gate,
 		client: &http.Client{
 			Timeout: 10 * time.Second,
 			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
@@ -89,6 +95,12 @@ func New() *Provider {
 		},
 		cookie: strings.TrimSpace(os.Getenv("BHT_BILI_COOKIE")),
 	}
+}
+
+// RequestControl 在 HTTP 边界共享真实请求预算与限流反馈；构造后不可更换。
+type RequestControl interface {
+	Wait(context.Context) error
+	Observe(error)
 }
 
 func (*Provider) Platform() string { return platform }
@@ -105,7 +117,8 @@ type videoData struct {
 		Name string `json:"name"`
 	} `json:"owner"`
 	Stat *struct {
-		View *int64 `json:"view"`
+		View  *int64 `json:"view"`
+		Reply *int64 `json:"reply"`
 	} `json:"stat"`
 }
 
@@ -137,6 +150,10 @@ func (p *Provider) GetVideo(ctx context.Context, id string) (source.Video, error
 	if data.Stat != nil && data.Stat.View != nil && *data.Stat.View >= 0 {
 		viewCount = data.Stat.View
 	}
+	var commentCount *int64
+	if data.Stat != nil && data.Stat.Reply != nil && *data.Stat.Reply >= 0 {
+		commentCount = data.Stat.Reply
+	}
 	return source.Video{
 		Platform:        platform,
 		ID:              data.BVID,
@@ -148,6 +165,7 @@ func (p *Provider) GetVideo(ctx context.Context, id string) (source.Video, error
 		PublishedAt:     publishedAt,
 		DurationSeconds: data.Duration,
 		ViewCount:       viewCount,
+		CommentCount:    commentCount,
 		ObservedAt:      time.Now().UTC(),
 		SourceURL:       endpoint,
 		Raw:             snapshot,

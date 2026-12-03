@@ -4,7 +4,9 @@
 // 输入：storage.Target（类型、ID、间隔；平台名当前由构造函数提供），以及
 // Querier 接口返回的上游数据。
 // 输出：以副作用为主——storage 落库、记录指标、推进调度表，Log 写日志；
-// RunTarget / RunNow 不向调用方返回结果，失败只体现在日志里。
+// RunTarget / RunNow 通过副作用保存结果，调度器另取实际执行结果用于计数。
+// CollectionActivity 聚合调度结果与积压，供管理页查看，见 docs/dashboard.md。
+// QuotaController 在内存维护自动/手动配额和冷却，重启恢复默认，按需求逐步调整；见 docs/scheduler-control.md。
 // RequestTarget 为 Agent 验证并接纳新目标，已跟踪目标不重复采集或改调度；见 docs/client-library.md。
 // 它不认识：B站 HTTP 细节、SQL 语句、HTML 页面。
 //
@@ -40,7 +42,7 @@
 //	                                └────────────────────────────┘
 //
 // 本包不做状态推断：查询失败只记录错误，不删除或降级已有内容。
-// 调度串行执行；作者视频发现由 discovery 显式请求，本包仅按平台透传能力。
+// 调度以两个执行槽均匀启动目标；作者视频发现由 discovery 显式请求，本包仅按平台透传能力。
 // 作者资料采集与视频关注独立；显式导入与定时查询共用保存链路。
 // 新增链路见 docs/video-discovery.md。
 package tracker

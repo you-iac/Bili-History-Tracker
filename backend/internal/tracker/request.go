@@ -114,7 +114,7 @@ func (t *Tracker) RequestTarget(ctx context.Context, kind, id string) (string, e
 	if err != nil {
 		return "", err
 	}
-	target := storage.Target{Platform: t.platform, TargetType: kind, TargetID: id, IntervalSeconds: int64(DefaultInterval.Seconds())}
+	target := storage.Target{Platform: t.platform, TargetType: kind, TargetID: id, IntervalSeconds: int64(t.TargetInterval().Seconds())}
 	result := "tracking"
 	err = requestStage(writeRoot, t.budgets.Target, "target", "unknown", func(phase context.Context) error {
 		inserted, err := t.requests.AddRequestedTarget(phase, target, time.Now())

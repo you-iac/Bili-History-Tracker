@@ -120,17 +120,17 @@ func (s *Store) SaveVideo(ctx context.Context, video source.Video, fingerprint F
 			}
 			if _, err := tx.ExecContext(ctx, `
 UPDATE videos SET title = ?, published_at = ?, duration_seconds = ?, view_count = ?,
-    last_observed_at = ?, current_hash = ?, current_seq = ?
+    comment_count = ?, last_observed_at = ?, current_hash = ?, current_seq = ?
 WHERE platform = ? AND video_id = ?`,
 				video.Title, nullableTime(video.PublishedAt), video.DurationSeconds, nullableInt64(video.ViewCount),
-				observedAt, fingerprint[:], result.Seq, video.Platform, video.ID); err != nil {
+				nullableInt64(video.CommentCount), observedAt, fingerprint[:], result.Seq, video.Platform, video.ID); err != nil {
 				return SaveResult{}, fmt.Errorf("update video content: %w", err)
 			}
 		} else {
 			if _, err := tx.ExecContext(ctx, `
-UPDATE videos SET view_count = ?, last_observed_at = ?
+UPDATE videos SET view_count = ?, comment_count = ?, last_observed_at = ?
 WHERE platform = ? AND video_id = ?`,
-				nullableInt64(video.ViewCount), observedAt, video.Platform, video.ID); err != nil {
+				nullableInt64(video.ViewCount), nullableInt64(video.CommentCount), observedAt, video.Platform, video.ID); err != nil {
 				return SaveResult{}, fmt.Errorf("refresh video counters: %w", err)
 			}
 		}
@@ -467,10 +467,11 @@ ON CONFLICT (platform, creator_id) DO UPDATE SET
 func insertVideo(ctx context.Context, tx *sql.Tx, video source.Video, fingerprint Fingerprint, observedAt int64) error {
 	_, err := tx.ExecContext(ctx, `
 INSERT INTO videos (platform, video_id, creator_id, title, published_at, duration_seconds,
-    view_count, first_seen_at, last_observed_at, current_hash, current_seq)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+    view_count, comment_count, first_seen_at, last_observed_at, current_hash, current_seq)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
 		video.Platform, video.ID, video.Creator.ID, video.Title, nullableTime(video.PublishedAt),
-		video.DurationSeconds, nullableInt64(video.ViewCount), observedAt, observedAt, fingerprint[:])
+		video.DurationSeconds, nullableInt64(video.ViewCount), nullableInt64(video.CommentCount),
+		observedAt, observedAt, fingerprint[:])
 	if err != nil {
 		return fmt.Errorf("insert video: %w", err)
 	}

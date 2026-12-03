@@ -23,11 +23,12 @@ func openTestStore(t *testing.T) *Store {
 }
 
 func testVideo(title string, view int64, observed time.Time) source.Video {
+	comments := view / 2
 	raw := []byte(fmt.Sprintf(`{"bvid":"BV1oa41137pj","title":%q,"desc":"desc",`+
 		`"pic":"https://i0.hdslb.com/bfs/archive/a.jpg@480w_270h","pubdate":1662438000,`+
 		`"duration":1045,"dynamic":"dyn","owner":{"mid":122541,"name":"UP"},`+
-		`"stat":{"view":%d},"pages":[{"page":1,"cid":2,"part":"P1","duration":1045}],"state":0}`,
-		title, view))
+		`"stat":{"view":%d,"reply":%d},"pages":[{"page":1,"cid":2,"part":"P1","duration":1045}],"state":0}`,
+		title, view, comments))
 	published := time.Unix(1662438000, 0).UTC()
 	return source.Video{
 		Platform:        "bilibili",
@@ -38,6 +39,7 @@ func testVideo(title string, view int64, observed time.Time) source.Video {
 		PublishedAt:     &published,
 		DurationSeconds: 1045,
 		ViewCount:       &view,
+		CommentCount:    &comments,
 		ObservedAt:      observed,
 		SourceURL:       "https://api.bilibili.com/x/web-interface/view?bvid=BV1oa41137pj",
 		Raw:             raw,
@@ -105,6 +107,14 @@ func TestSaveVideoVersionRules(t *testing.T) {
 	store := openTestStore(t)
 	ctx := context.Background()
 	base := time.Date(2026, 11, 5, 12, 0, 0, 0, time.UTC)
+	assertCommentCount := func(want int64) {
+		t.Helper()
+		var got int64
+		if err := store.DB().QueryRow(`SELECT COALESCE(comment_count, -1) FROM videos WHERE video_id = ?`,
+			"BV1oa41137pj").Scan(&got); err != nil || got != want {
+			t.Fatalf("comment_count = %d, want %d, err=%v", got, want, err)
+		}
+	}
 
 	video := testVideo("A", 100, base)
 	fp, err := VideoFingerprint(video.Raw)
@@ -115,6 +125,7 @@ func TestSaveVideoVersionRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertVersionCount(t, store, "BV1oa41137pj", 1)
+	assertCommentCount(50)
 
 	// Same content, later observation: no version, counters refreshed.
 	video = testVideo("A", 200, base.Add(time.Hour))
@@ -127,6 +138,7 @@ func TestSaveVideoVersionRules(t *testing.T) {
 		t.Fatalf("same content should not add a version: %+v", result)
 	}
 	assertVersionCount(t, store, "BV1oa41137pj", 1)
+	assertCommentCount(100)
 
 	// Content change: new version.
 	video = testVideo("B", 300, base.Add(2*time.Hour))
@@ -139,6 +151,7 @@ func TestSaveVideoVersionRules(t *testing.T) {
 		t.Fatalf("content change should add seq=2: %+v", result)
 	}
 	assertVersionCount(t, store, "BV1oa41137pj", 2)
+	assertCommentCount(150)
 
 	// Late observation: nothing is written.
 	video = testVideo("C", 400, base.Add(30*time.Minute))
@@ -151,6 +164,7 @@ func TestSaveVideoVersionRules(t *testing.T) {
 		t.Fatal("late observation should be discarded")
 	}
 	assertVersionCount(t, store, "BV1oa41137pj", 2)
+	assertCommentCount(150)
 
 	// A -> B -> A: reverted content still appends a version.
 	video = testVideo("A", 500, base.Add(3*time.Hour))
@@ -163,6 +177,7 @@ func TestSaveVideoVersionRules(t *testing.T) {
 		t.Fatalf("revert should add seq=3: %+v", result)
 	}
 	assertVersionCount(t, store, "BV1oa41137pj", 3)
+	assertCommentCount(250)
 
 	// Invariants: current hash/seq point at the newest version.
 	assertInvariants(t, store)

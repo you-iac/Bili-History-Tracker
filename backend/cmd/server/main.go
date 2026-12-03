@@ -3,7 +3,7 @@
 // 输入：环境变量 BHT_ADDR、BHT_ADMIN_ADDR、BHT_API_RPS、BHT_API_BATCH_MAX、
 // BHT_DB、BHT_QUERY_LOG、BHT_BILI_COOKIE，
 // 以及操作系统的中断／终止信号。
-// 输出：两个 HTTP 监听端口、一个调度 goroutine、一个 SQLite 文件；退出时按序关闭。
+// 输出：两个 HTTP 监听端口、采集调度与统计采样、一个 SQLite 文件；退出时按序关闭。
 // HTTP 查询随主 context 取消，tracker 登记工作与同步保存收尾后才关闭存储；预算见 docs/request-stages.md。
 // 它不认识：业务规则、SQL、B站字段；只负责创建对象、连接依赖和管理生命周期。
 //
@@ -70,11 +70,6 @@ import (
 )
 
 func main() {
-	queries, err := source.NewService(bilibili.New())
-	if err != nil {
-		log.Fatal(err)
-	}
-
 	apiAddr, adminAddr := listenAddresses()
 	apiLimits, err := publicLimits()
 	if err != nil {
@@ -99,8 +94,17 @@ func main() {
 	}
 	defer func() { _ = queryLog.Close() }()
 
-	trk := tracker.New(store, queries, queryLog, "bilibili")
-	scheduler := tracker.NewScheduler(trk, store, queryLog, 30*time.Second, 20)
+	trk := tracker.New(store, nil, queryLog, "bilibili")
+	control, err := trk.SchedulerControl()
+	if err != nil {
+		log.Fatalf("initialize scheduler defaults: %v", err)
+	}
+	queries, err := source.NewService(bilibili.New(control))
+	if err != nil {
+		log.Fatal(err)
+	}
+	trk.SetQuerier(queries)
+	scheduler := tracker.NewScheduler(trk, store, queryLog)
 
 	adminHandler, err := admin.New(store, trk, queryLog, "bilibili")
 	if err != nil {
@@ -118,6 +122,9 @@ func main() {
 
 	schedulerDone := make(chan struct{})
 	go func() { defer close(schedulerDone); scheduler.Run(ctx) }()
+	activity := trk.CollectionActivity()
+	activityDone := make(chan struct{})
+	go func() { defer close(activityDone); activity.Run(ctx) }()
 
 	apiServer := &http.Server{
 		Addr:              apiAddr,
@@ -193,6 +200,12 @@ func main() {
 	}
 	trk.Wait()
 	<-schedulerDone
+	<-activityDone
+	flushCtx, cancelFlush := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancelFlush()
+	if err := activity.Flush(flushCtx); err != nil {
+		log.Printf("flush collection history: %v", err)
+	}
 	log.Printf("tracker and scheduler stopped; closing storage")
 }
 
