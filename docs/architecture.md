@@ -8,7 +8,7 @@
 
 当前实现一次性视频元数据查询、UP 主资料查询、SQLite 持久化、8182 观察台和循环调度。成功观测按 [数据库设计](database.md) 的五表写入当前索引与内容版本表；查询失败只记日志，不修改已有内容。尚未实现完整投稿列表发现（B站列表接口需要登录态，当前只用公开合集发现）、可访问性状态机、事件日志和 Agent 同步，不能视为完整实现 FR-005、FR-006、FR-008 或 FR-009。
 
-数据库由 0001 迁移建表；0002 曾增加 `snapshot_version`，0003 删除该列，过滤规则版本改为仅由适配器代码管理；0004 为 `tracking_targets` 增加最近采集状态并回填旧目标。当前 `PRAGMA user_version = 4`；调度目标单独存放在 `tracking_targets`，属于调度配置而非内容设计。迁移不裁剪已有 payload，也不新增历史内容版本。
+数据库由 0001 迁移建表；0002 曾增加 `snapshot_version`，0003 删除该列，过滤规则版本改为仅由适配器代码管理；0004 为 `tracking_targets` 增加最近采集状态并回填旧目标；0005 为 `videos` 接入评论数当前值与日采样，并保存半小时采集统计（含成功目标耗时）和视频积压摘要。当前 `PRAGMA user_version = 5`；调度配置不属于内容设计，迁移不裁剪已有 payload，也不新增历史内容版本。
 
 <a id="module-navigation"></a>
 
@@ -40,9 +40,10 @@
 | B站作者视频发现 | 适配器内部续页遍历公开目录与成员，扁平化为视频；不发送 Cookie，分类有限重试 | [list_page.go](../backend/internal/provider/bilibili/list_page.go) 的 `GetCreatorVideoPage`、`listGet` | [list_page_test.go](../backend/internal/provider/bilibili/list_page_test.go) |
 | 作者视频融合与导入任务 | 融合本地和平台视频、过滤已关注、统一续页；显式选择或跨页添加全部，保留失败并可恢复 | [service.go](../backend/internal/discovery/service.go) 的 `Service`、[jobs.go](../backend/internal/discovery/jobs.go) 的 `Start`、`Retry`、[模块说明](../backend/internal/discovery/README.md) | [service_test.go](../backend/internal/discovery/service_test.go)、[HTTP 测试](../backend/internal/admin/discovery_test.go) |
 | 作者视频本地查询 | 按视频 ID 稳定续页与批量状态，记录和关注独立 | [creator_videos.go](../backend/internal/storage/creator_videos.go) 的 `CreatorVideos`、`VideoStates` | [creator_videos_test.go](../backend/internal/storage/creator_videos_test.go) |
-| 持久化 | 打开 SQLite、执行迁移、计算内容指纹、保存适配器快照、读写五表和调度目标；不记录过滤规则版本 | [db.go](../backend/internal/storage/db.go)、[fingerprint.go](../backend/internal/storage/fingerprint.go)、[repo.go](../backend/internal/storage/repo.go)、[0003 迁移](../backend/internal/storage/migrations/0003_drop_video_snapshot_version.sql)、[0004 迁移](../backend/internal/storage/migrations/0004_observation_status.sql) | [storage_test.go](../backend/internal/storage/storage_test.go)、[creator_test.go](../backend/internal/storage/creator_test.go)、[migration_test.go](../backend/internal/storage/migration_test.go) |
-| 查询与调度 | 执行目标查询、经作者归属验证的显式视频导入、日志、到期调度；作者采集不自动关注视频 | [tracker.go](../backend/internal/tracker/tracker.go)、[ingest.go](../backend/internal/tracker/ingest.go) 的 `IngestVideo`、`persistVideo`、[scheduler.go](../backend/internal/tracker/scheduler.go)、[log.go](../backend/internal/tracker/log.go) | [tracker_test.go](../backend/internal/tracker/tracker_test.go)、[ingest_test.go](../backend/internal/tracker/ingest_test.go) |
-| 观察台（本地后台） | 8182 信息看板、对象详情、关注管理与作者视频选择；常规页面读本地，发现只读，显式导入才采集 | [pages.go](../backend/internal/admin/pages.go)、[views.go](../backend/internal/admin/views.go)、[server.go](../backend/internal/admin/server.go)、[templates](../backend/internal/admin/templates)、[assets](../backend/internal/admin/assets) | [pages_test.go](../backend/internal/admin/pages_test.go)、[chart_test.cjs](../backend/internal/admin/chart_test.cjs) |
+| 持久化 | 打开 SQLite、执行迁移、计算内容指纹、保存适配器快照、读写调度目标与采集历史 | [db.go](../backend/internal/storage/db.go)、[fingerprint.go](../backend/internal/storage/fingerprint.go)、[repo.go](../backend/internal/storage/repo.go)、[collection.go](../backend/internal/storage/collection.go)、[迁移目录](../backend/internal/storage/migrations) | [storage_test.go](../backend/internal/storage/storage_test.go)、[migration_test.go](../backend/internal/storage/migration_test.go)、[collection_test.go](../backend/internal/storage/collection_test.go) |
+| 查询与调度 | 执行目标查询、经作者归属验证的显式视频导入、日志、到期调度及容量统计 | [tracker.go](../backend/internal/tracker/tracker.go)、[ingest.go](../backend/internal/tracker/ingest.go)、[scheduler.go](../backend/internal/tracker/scheduler.go)、[log.go](../backend/internal/tracker/log.go)、[collection.go](../backend/internal/tracker/collection.go) | [tracker_test.go](../backend/internal/tracker/tracker_test.go)、[ingest_test.go](../backend/internal/tracker/ingest_test.go)、[collection_test.go](../backend/internal/tracker/collection_test.go) |
+| 采集配额控制 | 自动/手动配额、固定追赶截止时间、共享 HTTP 预算与冷却 | [quota.go](../backend/internal/tracker/quota.go)、[存储](../backend/internal/storage/scheduler.go)、[后台入口](../backend/internal/admin/scheduler.go)，见[控制说明](scheduler-control.md) | [控制与执行验证](../backend/internal/tracker/quota_test.go)、[迁移验证](../backend/internal/storage/scheduler_test.go)、[后台验证](../backend/internal/admin/scheduler_test.go)、[HTTP 入口验证](../backend/internal/provider/bilibili/control_test.go) |
+| 观察台（本地后台） | 8182 信息看板、对象详情、关注管理、作者视频选择和采集统计；常规页面读本地，发现只读，显式导入才采集 | [pages.go](../backend/internal/admin/pages.go)、[views.go](../backend/internal/admin/views.go)、[server.go](../backend/internal/admin/server.go)、[collection.go](../backend/internal/admin/collection.go)、[templates](../backend/internal/admin/templates)、[assets](../backend/internal/admin/assets) | [pages_test.go](../backend/internal/admin/pages_test.go)、[collection_test.go](../backend/internal/admin/collection_test.go)、[chart_test.cjs](../backend/internal/admin/chart_test.cjs) |
 | 看板查询 | 概览统计、内容库分页、日指标、版本动态与快照读取；只读本地，异常过滤参与计数与分页 | [dashboard.go](../backend/internal/storage/dashboard.go) 的 `Catalog`、`Summary`、`Metrics`、`Versions`、`CollectionSeries`、`ReadSnapshot` | [dashboard_test.go](../backend/internal/storage/dashboard_test.go)、[公开异常分类](../backend/internal/storage/public_overview_test.go) |
 | 公开只读总览 | 独立单页、公开投影、有界缓存和静态资源；只依赖 storage 读取，不导入 admin 或写入能力 | [server.go](../backend/internal/publicview/server.go) 的 `Reader/New/ServeHTTP`、[data.go](../backend/internal/publicview/data.go)、[模板](../backend/internal/publicview/templates/overview.html)、[模块说明](../backend/internal/publicview/README.md) | [投影与缓存](../backend/internal/publicview/server_test.go)、[图表](../backend/internal/publicview/chart_test.cjs)、[HTTP 兼容及副作用](../backend/internal/publicapi/page_test.go) |
 | 单目标详情查询 | 按目标限定资料和指标窗口；公共详情复用一次摘要并重新确认任务状态，见 [性能与列表分析](detail-query-performance.md) | [content.go](../backend/internal/storage/content.go) 的 `Content`、[response.go](../backend/internal/publicapi/response.go) 的 `targetStatusWithContent` | [字段与窗口](../backend/internal/storage/content_test.go)、[请求内复用](../backend/internal/publicapi/detail_query_test.go)、[基准与执行计划](../backend/internal/storage/content_benchmark_test.go) |
@@ -161,6 +162,8 @@ go run ./cmd/server
 
 ## 观察台与循环查询
 
+调度器把实际完成的目标结果追加到内存统计。独立采样循环读取已到期的视频积压并将半小时摘要交给 [storage](../backend/internal/storage/collection.go)，由观察台的 [统计 API](../backend/internal/admin/collection.go) 提供给采集记录页。图表与字段口径见[采集调度统计](dashboard.md#采集调度统计)。
+
 后台默认监听 `127.0.0.1:8182`，不设登录和权限，访问即进入。
 
 | 页面或操作 | 路径 | 说明 |
@@ -179,19 +182,19 @@ go run ./cmd/server
 
 添加 UP 主只查询并关注作者资料，不自动关注视频。用户浏览统一作者视频列表时，`discovery` 融合本地记录和平台发现、去重并排除已关注项；B站适配器使用公开目录和成员接口，不附带 Cookie、不调用空间投稿列表。勾选提交或点击“一键添加全部”后，由后台任务继续枚举并复用 `tracker.IngestVideo` 校验作者、保存与关注。失败页只按适配器策略有限重试，最终不完整时保留成功结果并等待显式恢复。旧 `VideoLister` 保留兼容代码，新链路只使用 `CreatorVideoPager`。
 
-服务入口将调度器配置为每 30 秒检查一次到期目标，按 `next_run_at` 顺序串行执行，每轮最多 20 个。这个数量限制自动调度的目标批次，不是每秒上游请求数；公共 API 的 `BHT_API_RPS` 单独限制入站请求。执行完成后把 `next_run_at` 推后一个间隔（默认 3 小时）；失败也推进，避免反复重试。网络请求在事务外完成，成功后才写入数据库。
+服务入口从程序默认值初始化自动/手动配额控制。参数、运行状态和近期控制记录仅在进程内保留，重启恢复默认；不为配额增加数据库版本。窗口固定 30 秒、初始配额 20，默认每 300 秒计算周期总需求和积压追赶需求，每次最多增减 5；默认追赶截止时间为发现积压后的一个默认采集周期。调度器均匀启动最早到期目标，排除在途目标，使用两个执行槽；没有任务时至多每秒检查。真实上游 HTTP 请求共享独立预算和平台冷却，`BHT_API_RPS` 仍只限制公共入站。执行完成后使用数据库内有效周期推进 `next_run_at`，失败也推进，但停机取消、忙目标跳过和并发暂停/删除不被误记。参数、算法和故障边界见[采集配额控制](scheduler-control.md)。
 
 ```mermaid
 flowchart TD
-    T["每 30 秒 tick"] --> D["查询到期目标"]
+    T["等待预算及执行槽"] --> D["查询最早到期目标，排除在途"]
     D --> E{"有到期目标?"}
     E -->|否| T
-    E -->|是| R["串行执行 RunTarget"]
-    R --> M["MarkTargetRun<br/>next_run_at = 当前时间 + 间隔"]
+    E -->|是| R["登记并复核目标，有限并发执行"]
+    R --> M["按当前有效设置安排下次运行"]
     M --> T
 ```
 
-若渲染器不支持 Mermaid，该流程为：每 30 秒检查到期目标；有则按顺序串行执行 `RunTarget`，完成后把 `next_run_at` 推后一个间隔，再回到检查；没有则等待下一次 tick。
+若渲染器不支持 Mermaid，该流程为：等待任务预算和执行槽，逐个读取、登记、复核最早到期目标；完成后保护并发修改并安排下一次运行，再继续取任务；没有任务时短暂等待。控制决策周期独立于任务执行，模块协作框图见[采集配额控制](scheduler-control.md#模块协作与验证)。
 
 | 环境变量 | 默认值 | 作用 |
 |---|---|---|
@@ -586,4 +589,4 @@ go run ./cmd/server
 
 另开终端访问 `http://127.0.0.1:8182/`，添加 UP 主 `122541`，等待日志出现 `query_creator` 和 `discover`。SQLite 文件中应出现 `creators`、`videos`、`creator_versions`、`video_versions`、`metric_samples`、`tracking_targets` 六张表，`videos.current_hash` 与 `seq = current_seq` 的版本行一致。重复点击“立即查询”不应增加版本数，只更新 `last_observed_at`。
 
-观察台页面检查：`/`、`/videos`、`/creators`、`/activity`、`/manage`、`/logs`、`/detail/video/{BV}`、`/detail/creator/{UID}`、`/manage/metrics/{type}/{id}` 和 `/manage/targets/status` 均应返回 200；8182原`/api/*`应返回404，Agent改连8181；空库显示空状态而不是错误。迁移后 `PRAGMA user_version = 4`，`tracking_targets` 含 `last_result`、`last_success_at`、`failure_count`、`failure_reason`、`recovered_at` 等列。
+观察台页面检查：`/`、`/videos`、`/creators`、`/activity`、`/manage`、`/logs`、`/logs/collection?range=live`、`/manage/scheduler`、`/detail/video/{BV}`、`/detail/creator/{UID}`、`/manage/metrics/{type}/{id}` 和 `/manage/targets/status` 均应返回 200；8182原`/api/*`应返回404，Agent改连8181；空库显示空状态而不是错误。迁移后 `PRAGMA user_version = 5`，`tracking_targets` 保存目标周期和采集状态，`collection_activity` 保存半小时统计；配额参数和近期控制记录只保存在内存。

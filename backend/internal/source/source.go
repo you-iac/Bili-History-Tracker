@@ -73,7 +73,7 @@ type CreatorProfile struct {
 
 // Video is observed metadata, not proof that a video can currently be played.
 // A nil PublishedAt means the source did not supply a publication time.
-// A nil ViewCount means the source did not supply a count.
+// A nil ViewCount or CommentCount means the source did not supply that count.
 // Raw 是适配器准备的业务 JSON 快照，可按平台规则裁剪，不保证是完整上游 data。
 // Raw 仅用于持久化，不进入 HTTP API；过滤规则及其版本由适配器内部管理。
 // 契约见 docs/database.md 的“payload 保存什么”。
@@ -88,6 +88,7 @@ type Video struct {
 	PublishedAt     *time.Time      `json:"published_at"`
 	DurationSeconds int64           `json:"duration_seconds"`
 	ViewCount       *int64          `json:"view_count"`
+	CommentCount    *int64          `json:"comment_count"`
 	ObservedAt      time.Time       `json:"observed_at"`
 	SourceURL       string          `json:"source_url"`
 	Raw             json.RawMessage `json:"-"`

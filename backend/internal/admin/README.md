@@ -31,6 +31,7 @@
 | `GET /activity` | 动态与提醒：版本变化、采集异常、恢复 |
 | `GET /manage` | 关注管理：添加、间隔、立即刷新、停止关注 |
 | `GET /logs` | 采集记录：内存最近 500 条，可筛选分页 |
+| `GET/POST /manage/scheduler` | 配额配置、当前状态及控制历史；写入使用同源 JSON 和版本校验 |
 | `GET /detail/{type}/{id}` | 对象详情：指标、版本时间线、字段对比、业务快照 |
 | `GET /manage/metrics/{type}/{id}` | 趋势 JSON（7/30/90/全部） |
 | `GET /manage/targets/status` | 当前关注状态 JSON |

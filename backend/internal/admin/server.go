@@ -66,6 +66,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /manage", s.management)
 	mux.HandleFunc("GET /activity", s.activity)
 	mux.HandleFunc("GET /logs", s.logsPage)
+	mux.HandleFunc("GET /logs/collection", s.collectionActivity)
+	mux.HandleFunc("GET /manage/scheduler", s.schedulerControl)
+	mux.HandleFunc("POST /manage/scheduler", s.schedulerControl)
 	mux.HandleFunc("GET /detail/{type}/{id}", s.contentDetail)
 	mux.HandleFunc("GET /manage/metrics/{type}/{id}", s.metrics)
 	mux.HandleFunc("GET /manage/targets/status", s.targetStatus)
@@ -100,8 +103,8 @@ func (s *Server) addTarget(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	hours, err := strconv.ParseFloat(r.FormValue("interval_hours"), 64)
-	if err != nil || math.IsNaN(hours) || math.IsInf(hours, 0) || hours < 0.1 || hours > 720 {
-		hours = 3
+	if err != nil || math.IsNaN(hours) || math.IsInf(hours, 0) || hours < 1.0/60 || hours > 720 {
+		hours = s.tracker.TargetInterval().Hours()
 	}
 	interval := time.Duration(hours * float64(time.Hour))
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)

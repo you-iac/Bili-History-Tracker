@@ -25,7 +25,17 @@ func (p *Provider) get(ctx context.Context, endpoint string, data any) (json.Raw
 }
 
 // getRequest 的 public 调用明确不携带进程配置的 Cookie。
-func (p *Provider) getRequest(ctx context.Context, endpoint string, data any, credentials bool) (json.RawMessage, error) {
+func (p *Provider) getRequest(ctx context.Context, endpoint string, data any, credentials bool) (raw json.RawMessage, resultErr error) {
+	if p.control != nil {
+		if err := p.control.Wait(ctx); err != nil {
+			return nil, err
+		}
+		defer func() {
+			if resultErr != nil {
+				p.control.Observe(resultErr)
+			}
+		}()
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, fmt.Errorf("build bilibili request: %w", err)

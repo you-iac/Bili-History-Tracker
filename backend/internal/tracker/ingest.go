@@ -49,6 +49,7 @@ func (t *Tracker) IngestVideo(ctx context.Context, creator, id string, interval 
 	if states[id].Subscribed && states[id].Recorded {
 		return "existing", nil
 	}
+	started := time.Now()
 	video, err := t.queries.GetVideo(ctx, t.platform, id)
 	if err != nil {
 		return "failed", err
@@ -60,7 +61,7 @@ func (t *Tracker) IngestVideo(ctx context.Context, creator, id string, interval 
 		return "existing", nil
 	}
 	target := storage.Target{Platform: t.platform, TargetType: "video", TargetID: id, IntervalSeconds: int64(interval.Seconds())}
-	_, err = t.persistVideo(ctx, target, video)
+	_, err = t.persistVideo(ctx, target, video, started)
 	if err != nil {
 		return "failed", err
 	}
@@ -78,7 +79,8 @@ func (t *Tracker) IngestVideo(ctx context.Context, creator, id string, interval 
 }
 
 // persistVideo 供定时采集与显式导入共用指纹、版本、指标和成功日志处理。
-func (t *Tracker) persistVideo(ctx context.Context, target storage.Target, video source.Video) (storage.SaveResult, error) {
+// started 是上游查询开始时刻，用于让成功日志和失败日志使用同一耗时口径。
+func (t *Tracker) persistVideo(ctx context.Context, target storage.Target, video source.Video, started time.Time) (storage.SaveResult, error) {
 	fingerprint, err := storage.VideoFingerprint(video.Raw)
 	if err != nil {
 		return storage.SaveResult{}, err
@@ -87,9 +89,12 @@ func (t *Tracker) persistVideo(ctx context.Context, target storage.Target, video
 	if err != nil {
 		return result, errors.Join(ErrTargetStorage, err)
 	}
-	t.log.Add(Entry{Time: time.Now(), Level: "info", Target: targetLabel(target), Action: "query_video", Message: "ok", Detail: fmt.Sprintf("seq=%d name=%s", result.Seq, video.Title), VersionAdded: result.VersionAdded})
+	t.log.Add(Entry{Time: started, Level: "info", Target: targetLabel(target), Action: "query_video", Message: "ok", Detail: fmt.Sprintf("seq=%d name=%s", result.Seq, video.Title), DurationMS: sinceMS(started), VersionAdded: result.VersionAdded})
 	if video.ViewCount != nil {
 		t.recordMetric(ctx, "video", video.ID, "view", *video.ViewCount)
+	}
+	if video.CommentCount != nil {
+		t.recordMetric(ctx, "video", video.ID, "comment", *video.CommentCount)
 	}
 	return result, nil
 }
