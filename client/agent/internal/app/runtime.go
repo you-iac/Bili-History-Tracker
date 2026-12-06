@@ -1,6 +1,7 @@
 // Package app 组装共享客户端运行实例，供控制台和 Windows 桌面入口复用。
 // 只允许回环监听；统一管理请求、扫描、后台循环和数据目录占用的退出顺序。
 // 密钥仅通过 BrowserURL 交给本地打开器，不写入日志。见 docs/client-windows-tray.md。
+// 关注重试与共用历史/投稿调度由此绑定生命周期，见 docs/client-new-uploads.md。
 package app
 
 import (
@@ -79,7 +80,7 @@ func Start(parent context.Context, address, directory string) (*Runtime, error) 
 	r.server = &http.Server{Handler: r.guard(handler), BaseContext: func(net.Listener) context.Context { return ctx }, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 20 * time.Second, WriteTimeout: 95 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10}
 	r.workers.Add(2)
 	go func() { defer r.workers.Done(); collection.RunPending(ctx) }()
-	go func() { defer r.workers.Done(); collection.RunInteractions(ctx) }()
+	go func() { defer r.workers.Done(); collection.RunBackground(ctx) }()
 	go func() { r.serveErr = r.server.Serve(listener); close(r.done) }()
 	return r, nil
 }

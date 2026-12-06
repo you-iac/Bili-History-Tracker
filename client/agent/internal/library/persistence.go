@@ -93,7 +93,7 @@ func (s *Service) initializeRecords(db *sql.DB, legacy []byte) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err = tx.Exec(librarySchema); err != nil {
+	if _, err = tx.Exec(librarySchema + uploadsSchema); err != nil {
 		return err
 	}
 	if err = writeSettings(tx, v); err != nil {
@@ -240,7 +240,7 @@ func (s *Service) loadRecords() error {
 		if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 			return err
 		}
-		if version != 1 {
+		if version != 1 && version != 2 {
 			return fmt.Errorf("不支持的本地关注数据库版本 %d", version)
 		}
 		var data []byte
@@ -284,7 +284,14 @@ func (s *Service) loadRecords() error {
 				return err
 			}
 		}
-		return rows.Err()
+		if err = rows.Err(); err != nil {
+			return err
+		}
+		if err = rows.Close(); err != nil {
+			return err
+		}
+		// 先验证旧设置和缓存，避免旧数据格式错误时已经提交结构升级。
+		return migrateUploads(db, version)
 	})
 }
 

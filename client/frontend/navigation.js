@@ -7,6 +7,7 @@ const titles = {
   videos:['视频库','整理个人关注的视频，查看播放变化与历史版本。'],
   discovery:['投稿发现','按需获取可见投稿，选择你希望持续跟踪的视频。'],
   history:['观看历史','从 B站观看记录中选择要关注的视频与 UP 主。'],
+  'new-uploads':['新投稿','查看本地关注 UP 近期发布、尚未关注的视频。'],
   settings:['设置','管理连接、工作目录与本地登录状态。']
 };
 export function initNavigation(onChange) {

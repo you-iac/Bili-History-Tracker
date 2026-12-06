@@ -14,7 +14,7 @@
 
 ## 模块导航与维护约定
 
-本地“新投稿”、名单提供器、共用后台调度和 JSON 配置目前处于设计阶段，见 [设计与现有模块入口](client-new-uploads.md) 和 [实施计划](../PLANs/2026-12-06-client-new-uploads.md)。这些是后续扩展，当前程序尚未读取该配置或提供新投稿列表。
+本地“新投稿”支持从本地关注 UP 发现近期视频、共用后台调度、JSON 文件配置及同库进度，见 [当前范围与完整设计](client-new-uploads.md) 和 [实施计划](../PLANs/2026-12-06-client-new-uploads.md)。入口为 [后台调度](../client/agent/internal/library/background.go)、[投稿获取](../client/agent/internal/library/uploads.go)、[SQL 视频列表](../client/agent/internal/library/uploads_catalog.go)、[UP 分组](../client/agent/internal/library/uploads_creators.go)、[HTTP API](../client/agent/internal/httpapi/uploads.go) 与 [页面](../client/frontend/new-uploads.js)；分组展开复用 [库的横排资料与图片组件](../client/frontend/cards.js)。验证见 [库与配置](../client/agent/internal/library/uploads_test.go)、[分组 SQL](../client/agent/internal/library/uploads_creators_test.go)、[展开交互](../client/frontend/new-uploads.test.mjs)、[HTTP](../client/agent/internal/httpapi/uploads_test.go) 和 [浏览器](../client/agent/internal/httpapi/uploads_browser_test.go)。自定义名单、其他库和 AI 接入仍待后续实现。
 
 公开只读详情使用 [details.go](../backend/internal/publicview/details.go) 的 `ServeDetail` 和 [detail.mjs](../backend/internal/publicview/assets/detail.mjs)，复用 [Agent纯展示资源](../client/frontend/assets.go) 的 `ReadOnlyFiles`，数据仍走既有 storage 只读接口。路由、资源依赖和导航性能证据见 [详情设计](public-details.md)，回归见 [外壳与共享资源](../backend/internal/publicview/details_test.go)、[只读请求](../backend/internal/publicview/detail_test.mjs)。
 

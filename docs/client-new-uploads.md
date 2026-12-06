@@ -1,6 +1,55 @@
 # 新投稿、后台调度与可编辑配置设计
 
-本文是待实施设计，实施范围与验收见 [计划](../PLANs/2026-12-06-client-new-uploads.md)。当前 Agent 尚未读取本文中的配置，也没有“新投稿”页面；示例不能当作现有程序支持的参数。
+本地关注 UP 的首批实现已落地，实施范围与验收见 [计划](../PLANs/2026-12-06-client-new-uploads.md)。本文先说明当前可用部分，后文保留完整设计；自定义名单、完整配置迁移和 AI 接入仍待后续实现。
+
+## 首批实现：从本地关注 UP 获取新投稿
+
+侧栏“新投稿”读取本地已关注 UP 的近期候选，默认 7 天、每个 UP 每 12 小时检查一次。Agent 运行且已配置 Cookie 时在后台执行，关闭页面不影响检查；未配置 Cookie 时等待，不为每个 UP 累积失败。检查只获取资料，单条点击“关注视频”才保存私人关注和调用服务器确认。自定义名单、其他库、批量关注和模型接入尚未实现。
+
+页面按 UP 分组：只列有未关注新内容的 UP，一位 UP 占一行，显示头像、名称、UID、已有粉丝资料、候选数量和该 UP 已发现的最新投稿时间。排序先作用于全部匹配 UP，再在 SQLite 中分页；支持“最新投稿”（默认）、“新内容最多”、“粉丝数”和“UP 名称”，同值以 UID 保持确定次序。名称使用 SQLite NOCASE 排序，空名称回退 UID，不提供中文拼音排序。默认折叠，展开后独立读取最新 5 条视频，带封面、标题、发布时间、播放量与关注按钮，可用“查看更多 / 上一组”翻看该 UP 的其他候选。
+
+默认排序时间来自该 UP 在当前时间窗口内的全部已发现投稿，包含已关注视频，独立于未关注过滤和搜索；因此关注最新视频只减少新内容数量，不会使该 UP 因时间变旧跨页。全部候选关注完后该 UP 行消失；后台发现更新投稿、其他 UP 进入或退出列表、时间窗口变化仍可能改变页内位置。“新内容最多”按剩余数量动态排序，关注后位置可能变化，页面明确提示。排序选择在本次页面会话内保留，重启或重新加载页面恢复默认，不新增数据库表、字段或结构版本。
+
+每 15 秒刷新本地数据时保留展开和局部页码，排序变化移动现有 UP 行；同一 UP 的明细请求未完成时不会重复发起。搜索或离开页面后，旧响应不回写新视图；明细读取失败可单独重试。关注会重新读取分组和展开明细，数量归零的 UP 行消失。合作投稿可出现在多个 UP 下，页尾的视频总数按不同 BV 号去重，因此它可能小于各 UP 数量相加。
+
+“粉丝数”复用 UP 库已有的 `follows.metric` 轻量投影，按本地已有粉丝数降序，相同值按 UID 排列；零是有效值，未知或负值排在最后。排序本身不请求平台补齐粉丝数，也不新增数据库字段或版本；已有资料刷新后，下一轮列表读取会采用更新后的值。接口沿用 UP 库的 `popular` 排序名称。
+
+UP 资料复用关注库的 `displayFollow/followItem`，前端行复用 [cards.js](../client/frontend/cards.js) 的 `renderEntityRow/createEntityMedia`，并与 UP/视频库共用 [图片模块](../client/frontend/images.js)。已有图片地址直接加载，缺头像或封面时对可见目标按需解析，最多 4 个并发；失败显示统一占位，图片查询不自动关注。主列表和展开 API 本身只读本地数据，图片解析是独立的按需资料请求。本次分组不增加数据库结构版本。
+
+首次自动生成活动数据目录中的 `config/client.json`：
+
+```json
+{
+  "version": 1,
+  "scheduler": {"tick_seconds": 60, "min_request_interval_ms": 1000},
+  "new_uploads": {
+    "enabled": true,
+    "lookback_days": 7,
+    "check_interval_hours": 12,
+    "max_pages_per_round": 20
+  }
+}
+```
+
+这是当前支持的完整文件格式，必须保留全部字段；字段范围见 [正式 Schema](../client/agent/internal/library/background.schema.json)。网页“文件配置”显示实际路径，可读取认证接口 `GET /api/new-uploads/schema`。外部编辑在下一次后台唤醒及每个投稿页之前校验；非法、重复键或被删除的配置暂停新投稿，不覆盖用户文件，重启也不会重新生成已经使用后删除的文件。改回有效配置后继续。当前互动设置仍保存在原位置，尚未迁入这个文件，因此不要直接使用后文完整方案的草案替换当前配置。
+
+共用调度入口为 [RunBackground](../client/agent/internal/library/background.go)，历史和投稿各有一个执行槽，平台请求由 [共享节流](../client/agent/internal/bilibili/throttle.go) 控制。实际投稿分页通过 [scanner.UploadPage](../client/agent/internal/scanner/uploads.go)，不替换手动扫描任务；[RunUploadsRound](../client/agent/internal/library/uploads.go)把初次断点、最近尝试、成功页、完整检查、失败退避和公平顺序保存到同一个数据库。多页结束后再次核对首页，发现变动时保留部分结果并重新覆盖；平台分页不是原子快照，完整状态表示本次可见分页已覆盖目标窗口，不保证追回删除或变得不可见的投稿。
+
+[新投稿 SQL 读取](../client/agent/internal/library/uploads_catalog.go)按当前 UP 关注和视频关注过滤，SQL 计数与分页共用一个读取快照。最多保留 100000 个候选，最长 90 天；超过容量不继续宣称完成。取消 UP 关注后其独有候选立即从列表消失，旧在途响应按关注身份作废；再次关注时重新建立检查状态，可读取仍有效缓存。
+
+| 当前接口 | 行为 |
+| --- | --- |
+| `GET /api/new-uploads/creators?q=&sort=published&page=&limit=` | 全部匹配 UP 先排序再分页；`sort` 支持 `published/count/popular/title`，省略默认 `published`，其他值返回 400；`total` 为有匹配新内容的 UP 数，`video_total` 为不同视频数；搜索匹配 UP 名称/UID 或视频标题/BV |
+| `GET /api/new-uploads/creators/{id}/videos?q=&page=&limit=5` | 展开某个 UP 的未关注候选，默认 5 条，可取 1–20 条；与主分组使用相同筛选口径 |
+| `GET /api/new-uploads?q=&creator_id=&page=&limit=` | 读取已发现未关注视频、配置状态、检查覆盖、冷却时间；不请求平台 |
+| `GET /api/new-uploads/checks?page=&limit=` | 分页读取当前关注 UP 的尝试、完整检查、续页和错误 |
+| `GET /api/new-uploads/schema` | 当前文件格式的 JSON Schema |
+| `POST /api/new-uploads/check` | 唤醒到期任务，返回 202；不强制重查所有未到期 UP，不绕过退避 |
+| `POST /api/new-uploads/{id}/follow` | 用户显式关注，先保存资料，再沿用现有服务器确认流程 |
+
+实现入口为 [HTTP API](../client/agent/internal/httpapi/uploads.go) 和 [页面](../client/frontend/new-uploads.js)。回归覆盖 [库、配置与调度](../client/agent/internal/library/uploads_test.go)、[Cookie 与手动扫描隔离](../client/agent/internal/scanner/uploads_test.go)、[请求冷却](../client/agent/internal/bilibili/throttle_test.go)、[真实 HTTP 操作](../client/agent/internal/httpapi/uploads_test.go) 和 [浏览器夹具](../client/agent/internal/httpapi/uploads_browser_test.go)。浏览器需显式设置 `BHT_UPLOADS_BROWSER_FILE`，由 [驱动](../client/agent/internal/httpapi/testdata/uploads-browser.cjs)连接隔离夹具，不使用真实账号。
+
+分组 SQL 与覆盖验证见 [uploads_creators.go](../client/agent/internal/library/uploads_creators.go)、[分组测试](../client/agent/internal/library/uploads_creators_test.go)，前端展开、排序、局部分页及并发代次见 [new-uploads.test.mjs](../client/frontend/new-uploads.test.mjs)。原平铺视频接口保留兼容用途，当前页面改用上述分组和明细接口。
 
 ## 业务目标与列表口径
 
@@ -147,7 +196,7 @@
 
 运行中持续变化的上次检查时间、分页和候选不写进该文件；这些仍在 SQLite。Cookie 沿用现有受保护存储，不混入可分享的 JSON。
 
-拟议配置如下。`special` 的成员为空，可填 UID 字符串；示例包含两个名单，默认生成配置可以只启用 `followed`。
+以下是后续完整配置草案，当前首批程序不接受其中尚未实现的字段；现阶段请使用本文开头的配置。`special` 的成员为空，可填 UID 字符串；示例包含两个名单，未来默认生成配置可以只启用 `followed`。
 
 ```json
 {

@@ -52,10 +52,14 @@ type Page struct {
 
 // Client 可并发复用，每次请求独立传入 Cookie，防止账号串用。
 type Client struct {
-	http         *http.Client
-	currentMu    sync.Mutex
-	currentNext  time.Time
-	currentSlots chan struct{}
+	requestMu       sync.Mutex
+	requestInterval time.Duration
+	requestNext     time.Time
+	requestCooldown time.Time
+	http            *http.Client
+	currentMu       sync.Mutex
+	currentNext     time.Time
+	currentSlots    chan struct{}
 }
 
 func New(client *http.Client) *Client {
@@ -191,6 +195,15 @@ func (c *Client) get(ctx context.Context, route string, query url.Values, cookie
 }
 
 func (c *Client) getWith(ctx context.Context, client *http.Client, route string, query url.Values, cookie, uid string, target any) error {
+	if err := c.waitRequest(ctx); err != nil {
+		return err
+	}
+	err := c.getWithRaw(ctx, client, route, query, cookie, uid, target)
+	c.recordThrottle(err)
+	return err
+}
+
+func (c *Client) getWithRaw(ctx context.Context, client *http.Client, route string, query url.Values, cookie, uid string, target any) error {
 	endpoint := "https://api.bilibili.com" + route
 	if len(query) > 0 {
 		endpoint += "?" + query.Encode()
