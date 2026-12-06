@@ -4,7 +4,7 @@
 - 当前状态：自适应调度待实施；已完成副本诊断、自适应方案设计、数据库规模的离线模拟，以及本机出口的有界真实接口测量，记录见文末。新增测量工具不改变服务器行为；`develop` 另有固定批次从 10 提高至 20 的调整（`d07f92d`），尚未取得服务器部署与积压收敛的验收证据，也未确定 B站真实限流阈值。
 - 来源：用户在管理员控制台发现大量“数据较旧”，要求单独规划服务器采集积压治理。
 - 审查基线：`develop` 的 `e16e971`；实施前重新核对源码、工作区和实际服务器版本。
-- 关联：[Agent 核对队列公平性](2026-11-18-agent-reconciliation-fairness.md)、[跟踪失败阶梯降频](2026-11-20-tracker-failure-backoff.md)、[观察台状态口径](../docs/dashboard.md#状态与问题口径)、[循环查询架构](../docs/architecture.md#观察台与循环查询)。
+- 关联：[Agent 核对队列公平性](archive/2026-11-18-agent-reconciliation-fairness.md)、[跟踪失败阶梯降频](2026-11-20-tracker-failure-backoff.md)、[观察台状态口径](../docs/dashboard.md#状态与问题口径)、[循环查询架构](../docs/architecture.md#观察台与循环查询)。
 
 ## 问题与证据边界
 

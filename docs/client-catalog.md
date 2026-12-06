@@ -171,7 +171,7 @@ Agent 启动
 ### 持久化与并发
 
 - 历史与互动状态保存在 `history.json`，按 `bvid + viewed_at` 保留多次观看；
-- 互动配置保存在 `library.json` 的 `interactions` 字段；
+- 互动配置保存在 `library.db` 的 `settings` 记录（`interactions`）；
 - 历史同步和互动检查通过 `historyMu` 串行化，保存时以最新状态为准，避免并发覆盖。
 
 ### 边界

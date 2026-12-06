@@ -55,9 +55,19 @@ func (s *Service) FollowBatch(ctx context.Context, ids []string, owner string, v
 	checks := map[string]bool{}
 	s.mu.Lock()
 	base, epoch := s.state.ServerURL, s.serverEpoch
+	count := s.countLocked()
+	if err := s.readErrorLocked(); err != nil {
+		s.mu.Unlock()
+		return BatchFollowReply{}, err
+	}
 	existing := map[string]bool{}
-	for _, f := range s.state.Follows {
+	for _, f := range s.followSliceLocked("video", ids...) {
 		existing[f.Kind+":"+f.ID] = true
+	}
+	// 读取失败不能作为“尚未关注”，登记在途与发送远端申请前先返回错误。
+	if err := s.readErrorLocked(); err != nil {
+		s.mu.Unlock()
+		return reply, err
 	}
 	for i, id := range ids {
 		key := "video:" + id
@@ -69,8 +79,8 @@ func (s *Service) FollowBatch(ctx context.Context, ids []string, owner string, v
 			reply.Results[i].Error = "请先配置服务器地址。"
 		case s.inFlight[key]:
 			reply.Results[i].Error = "目标正在核对，请稍后重试。"
-		case len(s.state.Follows)+len(calls) >= 10000:
-			reply.Results[i].Error = "本地关注已达10000项上限。"
+		case count+len(calls) >= maxFollows:
+			reply.Results[i].Error = "本地关注已达100000项上限。"
 		default:
 			call := &batchFollowCall{}
 			calls[id], s.batchRequests[key] = call, call
@@ -171,6 +181,10 @@ func (s *Service) FollowBatch(ctx context.Context, ids []string, owner string, v
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	next := s.copyState()
+	count = s.countLocked()
+	if err := s.readErrorLocked(); err != nil {
+		return reply, err
+	}
 	added := []int{}
 	for i, id := range ids {
 		status, ok := confirmed[id]
@@ -181,8 +195,8 @@ func (s *Service) FollowBatch(ctx context.Context, ids []string, owner string, v
 			reply.Results[i].Error = "服务器或本地关注已改变，请重新关注。"
 			continue
 		}
-		if len(next.Follows) >= 10000 {
-			reply.Results[i].Error = "本地关注已达10000项上限。"
+		if count+len(added) >= maxFollows {
+			reply.Results[i].Error = "本地关注已达100000项上限。"
 			continue
 		}
 		now := time.Now().UTC()

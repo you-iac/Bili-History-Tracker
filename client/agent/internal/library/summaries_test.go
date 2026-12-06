@@ -16,6 +16,9 @@ import (
 
 func TestPendingFollowsGetSummariesWithoutSubmittingTracking(t *testing.T) {
 	store, err := localstate.New(t.TempDir())
+	if store != nil {
+		t.Cleanup(func() { _ = store.Close() })
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,6 +147,9 @@ func TestSummarySyncRejectsRemovedFollowAndChangedServerGeneration(t *testing.T)
 
 func TestDetailUpdatesCardButOnlyCachesDefaultFullRange(t *testing.T) {
 	store, err := localstate.New(t.TempDir())
+	if store != nil {
+		t.Cleanup(func() { _ = store.Close() })
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

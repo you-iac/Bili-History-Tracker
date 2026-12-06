@@ -1,5 +1,7 @@
 # Agent 视角的服务器吞吐压测
 
+临时 JSON 报告统一写入已忽略的 `scripts/perf/.cache/`。运行下文命令前，在仓库根目录创建该目录（PowerShell：`New-Item -ItemType Directory -Force scripts/perf/.cache`；POSIX：`mkdir -p scripts/perf/.cache`）。长期历史报告见 [results](results/README.md)，原根目录五份报告已原样迁入。
+
 本目录也提供独立的 [B站上游有界测量](#b站上游有界测量) 与数据库规模的离线调度模拟；它们与下文的 8181 服务吞吐分开统计。
 
 [load_test.py](load_test.py) 使用 Python 3.10+ 标准库，模拟多个 Agent 同时访问 8181 公共 API。默认只读取现有资料，不修改服务器数据。协议与流程依据 [remote 客户端](../../client/agent/internal/remote/client.go) 和 [关注核对](../../client/agent/internal/library/reconciliation.go)，相关设计见 [公共应答](../../docs/public-response.md)。回归入口为 [test_load_test.py](test_load_test.py)。
@@ -43,8 +45,8 @@ curl http://192.168.61.128:8181/healthz
 在仓库根目录分别测两种详情，保留 `--mode read --duration --concurrency` 用法：
 
 ```bash
-python scripts/perf/load_test.py --base-url http://192.168.61.128:8181 --mode read --kind creator --duration 60 --concurrency 32 --json-out perf-creator-32.json
-python scripts/perf/load_test.py --base-url http://192.168.61.128:8181 --mode read --kind video --duration 60 --concurrency 32 --json-out perf-video-32.json
+python scripts/perf/load_test.py --base-url http://192.168.61.128:8181 --mode read --kind creator --duration 60 --concurrency 32 --json-out scripts/perf/.cache/perf-creator-32.json
+python scripts/perf/load_test.py --base-url http://192.168.61.128:8181 --mode read --kind video --duration 60 --concurrency 32 --json-out scripts/perf/.cache/perf-video-32.json
 ```
 
 这表示 **32 个模拟 Agent，在同一个 60 秒窗口内持续随机读取所选类型的单目标详情**，窗口结束后不再发起 HTTP 请求，等待已经发出的请求收尾。`--kind all`（默认）从两种资料池随机取目标，每个目标被选择的概率相同，不保证类型各占一半。
@@ -54,7 +56,7 @@ python scripts/perf/load_test.py --base-url http://192.168.61.128:8181 --mode re
 固定一个已有完整资料的 ID，可测反复读取同一目标；固定 ID 只预检详情，不查询目录或状态，也不发起采集。将示例 UID 换成测试库中已有的完整资料：
 
 ```bash
-python scripts/perf/load_test.py --base-url http://192.168.61.128:8181 --kind creator --id 50329118 --duration 60 --concurrency 32 --json-out perf-one-creator.json
+python scripts/perf/load_test.py --base-url http://192.168.61.128:8181 --kind creator --id 50329118 --duration 60 --concurrency 32 --json-out scripts/perf/.cache/perf-one-creator.json
 ```
 
 `--id` 必须配合具体 `--kind creator|video`，与 `--targets-file` 互斥，仅用于 detail 场景。资料不存在时预检报 `DETAIL_NOT_RECORDED`，不会把快速的无资料应答计为详情成功。固定 ID 更容易命中数据库/操作系统缓存，应与多 ID 随机读取分开记录。
@@ -64,7 +66,7 @@ python scripts/perf/load_test.py --base-url http://192.168.61.128:8181 --kind cr
 ```bash
 for kind in creator video; do
   for n in 1 2 4 8 16 32; do
-    python scripts/perf/load_test.py --base-url http://192.168.61.128:8181 --kind "$kind" --duration 60 --concurrency "$n" --json-out "perf-$kind-$n.json"
+    python scripts/perf/load_test.py --base-url http://192.168.61.128:8181 --kind "$kind" --duration 60 --concurrency "$n" --json-out "scripts/perf/.cache/perf-$kind-$n.json"
   done
 done
 ```
@@ -102,7 +104,7 @@ done
 独立运行健康检查，测量相同网络与并发下的轻量 HTTP/JSON 路径；不发现目标、不读取资料数据库，空库也可测：
 
 ```bash
-python scripts/perf/load_test.py --base-url http://192.168.61.128:8181 --scenario health --duration 60 --concurrency 32 --json-out perf-http-baseline.json
+python scripts/perf/load_test.py --base-url http://192.168.61.128:8181 --scenario health --duration 60 --concurrency 32 --json-out scripts/perf/.cache/perf-http-baseline.json
 ```
 
 健康检查同样经过全局限流，测处理能力需先核对服务启动日志的 RPS 配置。基线与详情分开运行，配置和网络保持一致。报告记录 `transport.protocol=HTTP/1.1` 和连接复用；每个 Agent 复用一个 HTTPConnection，完整读取应答后继续下一次请求，不为每次请求主动创建新连接。响应体字节吞吐不含 HTTP 头部、TCP 或 TLS 开销。
@@ -130,13 +132,13 @@ HTTP 有解析、头部和传输成本，但当前没有证据证明它主导秒
 
 ```bash
 # 会对 absent 目标真正发起申请，可能访问 B 站并创建资料/任务
-python scripts/perf/load_test.py --mode reconcile --targets-file targets.json --duration 60 --concurrency 4 --pacing agent --json-out perf-reconcile.json
+python scripts/perf/load_test.py --mode reconcile --targets-file targets.json --duration 60 --concurrency 4 --pacing agent --json-out scripts/perf/.cache/perf-reconcile.json
 
 # 已有任务的确认吞吐诊断，不做隐式 warmup
-python scripts/perf/load_test.py --mode write --targets-file active-targets.json --duration 30 --concurrency 8 --json-out perf-existing.json
+python scripts/perf/load_test.py --mode write --targets-file active-targets.json --duration 30 --concurrency 8 --json-out scripts/perf/.cache/perf-existing.json
 
 # 批量诊断：资料池数量至少等于 batch-size
-python scripts/perf/load_test.py --mode batch --targets-file active-targets.json --batch-size 10 --duration 30 --concurrency 4 --json-out perf-batch.json
+python scripts/perf/load_test.py --mode batch --targets-file active-targets.json --batch-size 10 --duration 30 --concurrency 4 --json-out scripts/perf/.cache/perf-batch.json
 ```
 
 首次申请测试需要足够多的、真实有效且尚无任务的目标。`reconcile` 中 active/paused 的核对完成数单独标记为 `ALREADY_ACTIVE/PAUSED_RESPECTED`，不能算新增任务。POST 超时后若状态核对恢复，操作记为 `RECOVERED_BY_STATUS`，原 POST 的失败、stage/outcome 仍保留在 HTTP 统计中；该确认不伪造成成功的 POST 或确定的 created。
