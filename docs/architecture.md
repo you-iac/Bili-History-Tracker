@@ -14,6 +14,8 @@
 
 ## 模块导航与维护约定
 
+本地“新投稿”、名单提供器、共用后台调度和 JSON 配置目前处于设计阶段，见 [设计与现有模块入口](client-new-uploads.md) 和 [实施计划](../PLANs/2026-12-06-client-new-uploads.md)。这些是后续扩展，当前程序尚未读取该配置或提供新投稿列表。
+
 公开只读详情使用 [details.go](../backend/internal/publicview/details.go) 的 `ServeDetail` 和 [detail.mjs](../backend/internal/publicview/assets/detail.mjs)，复用 [Agent纯展示资源](../client/frontend/assets.go) 的 `ReadOnlyFiles`，数据仍走既有 storage 只读接口。路由、资源依赖和导航性能证据见 [详情设计](public-details.md)，回归见 [外壳与共享资源](../backend/internal/publicview/details_test.go)、[只读请求](../backend/internal/publicview/detail_test.mjs)。
 
 公开只读详情使用 [details.go](../backend/internal/publicview/details.go) 的 `ServeDetail` 和 [detail.mjs](../backend/internal/publicview/assets/detail.mjs)，复用 [Agent纯展示资源](../client/frontend/assets.go) 的 `ReadOnlyFiles`，数据仍走既有 storage 只读接口。路由、资源依赖和导航性能证据见 [详情设计](public-details.md)，回归见 [外壳与共享资源](../backend/internal/publicview/details_test.go)、[只读请求](../backend/internal/publicview/detail_test.mjs)。
