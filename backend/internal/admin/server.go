@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"html/template"
 	"io/fs"
-	"math"
 	"mime"
 	"net/http"
 	"net/url"
@@ -102,11 +101,11 @@ func (s *Server) addTarget(w http.ResponseWriter, r *http.Request) {
 		s.redirect(w, r, "", "ID 格式无效：UP 主填写数字 UID，视频填写 BV 号")
 		return
 	}
-	hours, err := strconv.ParseFloat(r.FormValue("interval_hours"), 64)
-	if err != nil || math.IsNaN(hours) || math.IsInf(hours, 0) || hours < 1.0/60 || hours > 720 {
-		hours = s.tracker.TargetInterval().Hours()
+	interval, err := readTargetInterval(r, s.tracker.TargetInterval())
+	if err != nil {
+		s.redirect(w, r, "", err.Error())
+		return
 	}
-	interval := time.Duration(hours * float64(time.Hour))
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	existed, err := s.store.HasTarget(ctx, s.platform, targetType, id)
@@ -168,14 +167,14 @@ func (s *Server) runTarget(w http.ResponseWriter, r *http.Request) {
 func (s *Server) setInterval(w http.ResponseWriter, r *http.Request) {
 	targetType := r.FormValue("type")
 	id := r.FormValue("id")
-	hours, err := strconv.ParseFloat(r.FormValue("interval_hours"), 64)
-	if err != nil || math.IsNaN(hours) || math.IsInf(hours, 0) || hours < 0.1 || hours > 720 {
-		s.redirect(w, r, "", "间隔必须是 0.1 到 720 小时")
+	interval, err := readTargetInterval(r, 0)
+	if err != nil {
+		s.redirect(w, r, "", err.Error())
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	if err := s.store.SetTargetInterval(ctx, s.platform, targetType, id, time.Duration(hours*float64(time.Hour))); err != nil {
+	if err := s.store.SetTargetInterval(ctx, s.platform, targetType, id, interval); err != nil {
 		s.redirect(w, r, "", "更新失败："+err.Error())
 		return
 	}
@@ -259,14 +258,6 @@ func safeReturn(value string) string {
 	return "/manage"
 }
 func urlQuery(value string) string { return url.QueryEscape(value) }
-
-func formatInterval(seconds int64) string {
-	duration := time.Duration(seconds) * time.Second
-	if duration%time.Hour == 0 {
-		return strconv.FormatInt(int64(duration.Hours()), 10) + " 小时"
-	}
-	return duration.String()
-}
 
 func formatMillis(value *int64) string {
 	if value == nil || *value == 0 {

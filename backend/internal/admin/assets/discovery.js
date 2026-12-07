@@ -41,8 +41,13 @@
         location.assign(`/manage?creator=${encodeURIComponent(target.id)}`);
         return;
       }
-      const interval = form.querySelector("[data-quick-interval]");
-      const body = new URLSearchParams({ type: "video", id: target.id, interval_hours: (interval && interval.value) || "3", return_to: "/manage" });
+      const values = new FormData(form);
+      const body = new URLSearchParams({ type: "video", id: target.id, return_to: "/manage" });
+      const interval = values.get("interval_value");
+      if (interval) {
+        body.set("interval_value", interval);
+        body.set("interval_unit", values.get("interval_unit"));
+      }
       if (hint) hint.textContent = "正在添加视频…";
       const button = form.querySelector("button[type=submit],button:not([type])"); if (button) button.disabled = true;
       try {

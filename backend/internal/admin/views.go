@@ -28,7 +28,7 @@ type logView struct {
 	Duration                                        int64
 }
 type viewData struct {
-	DefaultHours                                                                         float64
+	DefaultIntervalSeconds                                                               int64
 	CreatorID, Platform                                                                  string
 	Nav, Title, Subtitle, Message, Error, Q, Sort, Following, Kind, Tab, Days, ReturnURL string
 	Summary                                                                              storage.DashboardSummary
@@ -178,7 +178,7 @@ func templateFunctions() template.FuncMap {
 			}
 			return string(r[0])
 		},
-		"interval": formatInterval, "hours": func(seconds int64) string { return strconv.FormatFloat(float64(seconds)/3600, 'f', 1, 64) },
+		"interval": formatInterval, "intervalFields": intervalFields,
 		"eq": func(a, b string) bool { return a == b }, "utcDate": func(at int64) string { return time.UnixMilli(at).UTC().Format("2006-01-02") },
 		"icon":  icon,
 		"eqInt": func(a, b int64) bool { return a == b }, "addOne": func(i int) int { return i + 1 },
