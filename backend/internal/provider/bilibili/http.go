@@ -10,8 +10,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"bili-history-tracker/backend/internal/source"
@@ -50,6 +52,7 @@ func (p *Provider) getRequest(ctx context.Context, endpoint string, data any, cr
 	if err != nil {
 		return nil, fmt.Errorf("query bilibili: %w", err)
 	}
+	receivedAt := time.Now()
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		kind := source.UpstreamFailure
@@ -60,15 +63,10 @@ func (p *Provider) getRequest(ctx context.Context, endpoint string, data any, cr
 			kind = source.RateLimited
 		}
 		// A missing API route does not mean the requested resource is missing.
-		var retryAt time.Time
-		if value := resp.Header.Get("Retry-After"); value != "" {
-			if seconds, err := strconv.Atoi(value); err == nil && seconds >= 0 && seconds <= 86400 {
-				retryAt = time.Now().Add(time.Duration(seconds) * time.Second)
-			} else if at, err := http.ParseTime(value); err == nil {
-				retryAt = at
-			}
+		return nil, &source.Error{
+			Kind: kind, Platform: platform, HTTPStatus: resp.StatusCode,
+			RetryAt: retryAfter(resp.Header.Get("Retry-After"), receivedAt),
 		}
-		return nil, &source.Error{Kind: kind, Platform: platform, HTTPStatus: resp.StatusCode, RetryAt: retryAt}
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize+1))
 	if err != nil {
@@ -86,11 +84,29 @@ func (p *Provider) getRequest(ctx context.Context, endpoint string, data any, cr
 		return nil, invalidResponse
 	}
 	if *envelope.Code != 0 {
-		return nil, apiError(*envelope.Code)
+		upstream := apiError(*envelope.Code)
+		if upstream.Kind == source.RateLimited {
+			upstream.RetryAt = retryAfter(resp.Header.Get("Retry-After"), receivedAt)
+		}
+		return nil, upstream
 	}
 	if len(envelope.Data) == 0 || bytes.Equal(bytes.TrimSpace(envelope.Data), []byte("null")) ||
 		json.Unmarshal(envelope.Data, data) != nil {
 		return nil, invalidResponse
 	}
 	return envelope.Data, nil
+}
+
+func retryAfter(value string, receivedAt time.Time) time.Time {
+	if value != "" && strings.Trim(value, "0123456789") == "" {
+		// ParseUint 溢出时返回最大值，避免长等待绕回短等待。
+		seconds, _ := strconv.ParseUint(value, 10, 64)
+		const maxDelay = time.Duration(math.MaxInt64)
+		if seconds > uint64(maxDelay/time.Second) {
+			return receivedAt.Add(maxDelay)
+		}
+		return receivedAt.Add(time.Duration(seconds) * time.Second)
+	}
+	at, _ := http.ParseTime(value)
+	return at
 }

@@ -172,7 +172,7 @@ func (p *Provider) GetVideo(ctx context.Context, id string) (source.Video, error
 	}, nil
 }
 
-func apiError(code int) error {
+func apiError(code int) *source.Error {
 	kind := source.UpstreamFailure
 	switch code {
 	case -400:

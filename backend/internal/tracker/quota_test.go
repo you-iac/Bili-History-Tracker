@@ -148,6 +148,44 @@ func TestQuotaIntervalsRestartDefaultsAndRateLimit(t *testing.T) {
 	}
 }
 
+func TestQuotaRespectsUpstreamCooldown(t *testing.T) {
+	trk, _, _ := newTestTracker(t)
+	control, err := trk.SchedulerControl()
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().Truncate(time.Millisecond)
+	firstDeadline := now.Add(10 * time.Minute)
+	upstreamLimit := &source.Error{Kind: source.RateLimited, RetryAt: firstDeadline}
+	control.limitAt(upstreamLimit, now)
+	if wait := control.taskWait(now.Add(2*time.Minute), true); wait != 8*time.Minute {
+		t.Fatalf("task wait after two minutes = %s, want 8m", wait)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if err := control.Wait(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("HTTP request during cooldown returned %v", err)
+	}
+
+	control.limitAt(&source.Error{Kind: source.RateLimited}, now.Add(time.Minute))
+	if got := control.Snapshot().State.CooldownUntil; got != firstDeadline.UnixMilli() {
+		t.Fatalf("later response shortened cooldown to %d", got)
+	}
+	nextDeadline := now.Add(25 * time.Hour)
+	control.limitAt(&source.Error{Kind: source.RateLimited, RetryAt: nextDeadline}, now.Add(time.Minute))
+	if state := control.Snapshot().State; state.CooldownUntil != nextDeadline.UnixMilli() || state.Quota != 10 {
+		t.Fatalf("extended cooldown = %+v, want deadline %v and quota 10", state, nextDeadline)
+	}
+	if wait := control.taskWait(nextDeadline, true); wait != 0 {
+		t.Fatalf("task cannot resume at cooldown expiry: waits %s", wait)
+	}
+
+	control.limitAt(&source.Error{Kind: source.RateLimited}, nextDeadline)
+	if state := control.Snapshot().State; state.CooldownUntil != nextDeadline.Add(2*time.Minute).UnixMilli() || state.Quota != 5 {
+		t.Fatalf("new rate limit should halve quota and cool down for two minutes: %+v", state)
+	}
+}
+
 func TestQuotaSettingsAreMemoryOnlyAndAtomic(t *testing.T) {
 	trk, store, _ := newTestTracker(t)
 	c, err := trk.SchedulerControl()
