@@ -34,10 +34,9 @@ func (e *RequestError) Unwrap() error { return e.Cause }
 
 // requestStore 只包含显式申请所需的存储能力，可用包装器确定性验证事务中断和部分提交。
 type requestStore interface {
+	videoSnapshotStore
 	TrackingTarget(context.Context, string, string, string) (storage.Target, bool, error)
 	SaveCreator(context.Context, source.CreatorProfile, storage.Fingerprint) (storage.SaveResult, error)
-	SaveVideo(context.Context, source.Video, storage.Fingerprint) (storage.SaveResult, error)
-	RecordMetric(context.Context, string, string, string, string, time.Time, int64) error
 	AddRequestedTarget(context.Context, storage.Target, time.Time) (bool, error)
 	RecordTargetResult(context.Context, storage.Target, string, time.Time) error
 }

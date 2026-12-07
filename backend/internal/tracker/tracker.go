@@ -211,9 +211,13 @@ func (t *Tracker) runCreator(ctx context.Context, target storage.Target) (outcom
 
 func (t *Tracker) recordMetric(ctx context.Context, subjectType, subjectID, metric string, value int64) {
 	if err := t.store.RecordMetric(ctx, t.platform, subjectType, subjectID, metric, dayWindow(time.Now()), value); err != nil {
-		t.log.Add(Entry{Time: time.Now(), Level: "warn", Target: subjectType + ":" + subjectID,
-			Action: "metric", Message: "store_failed", Detail: err.Error()})
+		t.logMetricFailure(subjectType, subjectID, err)
 	}
+}
+
+func (t *Tracker) logMetricFailure(subjectType, subjectID string, err error) {
+	t.log.Add(Entry{Time: time.Now(), Level: "warn", Target: subjectType + ":" + subjectID,
+		Action: "metric", Message: "store_failed", Detail: err.Error()})
 }
 
 func dayWindow(at time.Time) time.Time {
