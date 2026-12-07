@@ -34,7 +34,7 @@ func readTargetInterval(r *http.Request, fallback time.Duration) (time.Duration,
 		return 0, errTargetInterval
 	}
 
-	// 详情页、缓存中的旧表单及已有调用仍可以按小时提交。
+	// 缓存中的旧表单及已有调用仍可以按小时提交。
 	hours, err := strconv.ParseFloat(r.FormValue("interval_hours"), 64)
 	if err == nil && hours >= time.Minute.Hours() && hours <= maxTargetInterval.Hours() {
 		return time.Duration(hours * float64(time.Hour)), nil

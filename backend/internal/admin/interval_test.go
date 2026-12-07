@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -79,4 +80,61 @@ func TestManageTargetIntervalUnits(t *testing.T) {
 	manage(`<summary>1m5s</summary>`, `name="interval_value" value=""`)
 	post("/targets/interval", "", "minutes", http.StatusBadRequest)
 	stored(65)
+}
+
+func TestFollowFormsUseConfiguredDefaultInterval(t *testing.T) {
+	server, store, _ := dashboardServer(t)
+	t.Cleanup(func() {
+		server.Close()
+		server.tracker.Stop()
+		server.tracker.Wait()
+	})
+	seedDashboard(t, store)
+	ctx := context.Background()
+	control, err := server.tracker.SchedulerControl()
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot := control.Snapshot()
+	const intervalSeconds = 25 * 60
+	snapshot.Config.DefaultSeconds = intervalSeconds
+	if err := control.Update(ctx, snapshot.Version, snapshot.Config, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+
+	handler := server.Handler()
+	followForm := regexp.MustCompile(`<form method="post" action="/targets" data-async>(.*?)</form>`)
+	hiddenInput := regexp.MustCompile(`<input type="hidden" name="([^"]+)" value="([^"]*)">`)
+	for _, tc := range []struct{ route, button, kind, id string }{
+		{"/detail/video/BV17x411w7KC", "开始关注", "video", "BV17x411w7KC"},
+		{"/manage?creator=12345", "仅关注作者资料", "creator", "12345"},
+	} {
+		t.Run(tc.button, func(t *testing.T) {
+			if err := store.RemoveTarget(ctx, "bilibili", tc.kind, tc.id); err != nil {
+				t.Fatal(err)
+			}
+			page := httptest.NewRecorder()
+			handler.ServeHTTP(page, httptest.NewRequest(http.MethodGet, tc.route, nil))
+			values := make(url.Values)
+			for _, match := range followForm.FindAllStringSubmatch(page.Body.String(), -1) {
+				if strings.Contains(match[1], tc.button) {
+					for _, field := range hiddenInput.FindAllStringSubmatch(match[1], -1) {
+						values.Set(field[1], field[2])
+					}
+					break
+				}
+			}
+			if page.Code != http.StatusOK || values.Get("type") != tc.kind || values.Get("id") != tc.id {
+				t.Fatalf("follow form for %s was not rendered: status=%d, fields=%v", tc.route, page.Code, values)
+			}
+			post := httptest.NewRequest(http.MethodPost, "/targets", strings.NewReader(values.Encode()))
+			post.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, post)
+			target, exists, err := store.TrackingTarget(ctx, "bilibili", tc.kind, tc.id)
+			if response.Code != http.StatusSeeOther || err != nil || !exists || target.IntervalSeconds != intervalSeconds {
+				t.Fatalf("status=%d, stored interval=%d, want %d, exists=%v, err=%v", response.Code, target.IntervalSeconds, intervalSeconds, exists, err)
+			}
+		})
+	}
 }
