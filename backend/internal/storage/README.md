@@ -59,3 +59,5 @@ SQLite 持久化：打开库、迁移、算指纹、读写五表与调度目标�
 - `repo.go` 不裁剪平台数据，保存 `Video.Raw`，不接收或记录过滤规则版本。`hash_version` 继续记录内容指纹规则。
 - [0003 迁移](migrations/0003_drop_video_snapshot_version.sql) 删除 0002 曾引入的 `snapshot_version` 列，保持 payload、指纹和内容序号不变；兼容性测试见 [migration_test.go](migration_test.go)，覆盖 schema 1/2 升级与重复打开。裁剪规则变化本身不会触发内容版本。
 - [0004 迁移](migrations/0004_observation_status.sql) 为 `tracking_targets` 增加最近采集状态，并回填旧目标的 `last_success_at`；不改变内容快照、指纹和 UTC 日采样。失败只记录分类，不保存上游正文，也不推断删除。
+- [0005 迁移](migrations/0005_collection_activity.sql) 为 `videos` 追加可空、非负的 `comment_count`，与 `view_count` 同语义（未知 `NULL`、真实零 `0`）；评论数随成功视频观测写入当前值和 `comment` 日采样，读取/展示尚未接入，并入本版本避免新增 schema 版本。同一迁移新增 `collection_activity`，每半小时保存自动调度成功、失败、成功目标耗时累计和视频积压摘要；实时 30 秒桶留在内存，不回填旧查询记录。口径见 [采集调度统计](../../../docs/dashboard.md#采集调度统计)。
+- 配额参数与控制记录不入库，不增加数据库版本。[scheduler.go](scheduler.go) 只读取周期/积压并保护既有目标的并发修改。运行期设置见[采集配额控制](../../../docs/scheduler-control.md)。

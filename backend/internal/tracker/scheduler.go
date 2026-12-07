@@ -1,71 +1,111 @@
-// scheduler.go 按固定节拍检查到期的跟踪目标并串行执行，避免并发压垮上游。
-// 每个目标执行后推进 next_run_at；失败也推进，防止失败目标反复重试。
-
+// scheduler.go 均匀启动最早到期的目标，两个执行槽限制慢请求的资源占用。
+// 30 秒任务预算与可配置的控制决策间隔独立；停机等待执行者退出。见 docs/dashboard.md。
 package tracker
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	"bili-history-tracker/backend/internal/storage"
 )
 
-// Scheduler 周期性取出到期目标并交给 Tracker 执行。
 type Scheduler struct {
 	tracker *Tracker
 	store   *storage.Store
 	log     *Log
-	tick    time.Duration
-	limit   int
 }
 
-// NewScheduler 创建调度器；tick 是检查间隔，limit 是每轮最多执行的目标数。
-func NewScheduler(tracker *Tracker, store *storage.Store, log *Log, tick time.Duration, limit int) *Scheduler {
-	if tick <= 0 {
-		tick = 30 * time.Second
-	}
-	if limit <= 0 {
-		limit = 10
-	}
-	return &Scheduler{tracker: tracker, store: store, log: log, tick: tick, limit: limit}
+// NewScheduler 使用进程内控制配置，不再把 SQL 批大小当作吞吐配额。
+func NewScheduler(t *Tracker, store *storage.Store, log *Log) *Scheduler {
+	return &Scheduler{t, store, log}
 }
 
-// Run 阻塞运行直到 ctx 取消。启动时立即执行一轮，让新添加的目标尽快入库。
+// Run 等待预算和执行槽，逐个领取；没有任务时至多每秒检查，不忙循环。
 func (s *Scheduler) Run(ctx context.Context) {
-	s.runDue(ctx)
-	ticker := time.NewTicker(s.tick)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			s.runDue(ctx)
-		}
-	}
-}
-
-func (s *Scheduler) runDue(ctx context.Context) {
-	targets, err := s.store.DueTargets(ctx, time.Now(), s.limit)
+	c, err := s.tracker.SchedulerControl()
 	if err != nil {
-		s.log.Add(Entry{Time: time.Now(), Level: "error", Action: "schedule", Message: "store_failed", Detail: err.Error()})
+		s.warn(err)
 		return
 	}
-	for _, target := range targets {
-		if ctx.Err() != nil {
+	slots := make(chan struct{}, 2)
+	var workers sync.WaitGroup
+	defer workers.Wait()
+	for ctx.Err() == nil {
+		now := time.Now()
+		snapshot := c.Snapshot()
+		if now.UnixMilli() >= snapshot.State.NextDecision {
+			d, err := s.store.SchedulingDemand(ctx, s.tracker.platform, now, s.tracker.runningKeys())
+			if err == nil {
+				err = c.Evaluate(ctx, d, now)
+			}
+			if err != nil && ctx.Err() == nil {
+				s.warn(err)
+			}
+		}
+		wait := c.taskWait(now, false)
+		if wait == 0 && len(slots) < cap(slots) {
+			target, found, err := s.store.NextScheduledTarget(ctx, s.tracker.platform, now, s.tracker.runningKeys())
+			if err != nil && ctx.Err() == nil {
+				s.warn(err)
+			}
+			if err == nil && found && s.tracker.beginTarget(target.TargetType, target.TargetID, false) == nil {
+				current, valid, checkErr := s.store.CheckScheduledTarget(ctx, target)
+				if checkErr != nil || !valid || ctx.Err() != nil {
+					s.tracker.endTarget(target.TargetType, target.TargetID)
+					if checkErr != nil && ctx.Err() == nil {
+						s.warn(checkErr)
+					}
+				} else if wait = c.taskWait(time.Now(), true); wait > 0 {
+					s.tracker.endTarget(target.TargetType, target.TargetID)
+				} else {
+					slots <- struct{}{}
+					workers.Add(1)
+					go func() { defer workers.Done(); defer func() { <-slots }(); s.execute(ctx, current, c); c.signal() }()
+					continue
+				}
+			}
+		}
+		if wait <= 0 {
+			wait = time.Second
+		}
+		wait = min(wait, time.Second)
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
 			return
-		}
-		targetCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-		s.tracker.RunTarget(targetCtx, target)
-		cancel()
-
-		interval := time.Duration(target.IntervalSeconds) * time.Second
-		if interval <= 0 {
-			interval = DefaultInterval
-		}
-		if err := s.store.MarkTargetRun(ctx, target, time.Now(), time.Now().Add(interval)); err != nil {
-			s.log.Add(Entry{Time: time.Now(), Level: "error", Action: "schedule",
-				Message: "store_failed", Detail: err.Error()})
+		case <-c.wake:
+			timer.Stop()
+		case <-timer.C:
 		}
 	}
+}
+
+// execute 接受已经登记并复核的目标；忙/暂停/删除从不调用本方法。
+func (s *Scheduler) execute(ctx context.Context, target storage.Target, c *QuotaController) {
+	defer s.tracker.endTarget(target.TargetType, target.TargetID)
+	started := time.Now()
+	s.tracker.activity.start(started)
+	query, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	stop := context.AfterFunc(s.tracker.workCtx, cancel)
+	defer stop()
+	defer cancel()
+	outcome := s.tracker.runTarget(query, target)
+	if ctx.Err() != nil || s.tracker.workCtx.Err() != nil {
+		return
+	}
+	if outcome == "" {
+		return
+	}
+	elapsed := time.Since(started)
+	s.tracker.activity.record(outcome == "ok", elapsed)
+	c.completed(outcome == "ok", elapsed)
+	if err := s.store.MarkScheduledRun(ctx, target, time.Now()); err != nil {
+		s.warn(err)
+	}
+}
+
+func (s *Scheduler) warn(err error) {
+	s.log.Add(Entry{Time: time.Now(), Level: "error", Action: "schedule", Message: "store_failed", Detail: err.Error()})
 }

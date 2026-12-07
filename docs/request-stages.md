@@ -16,6 +16,8 @@
 
 `check/query` 的预算从各阶段开始计时，同时遵守请求 context 和服务停止信号。阶段返回有效、校验通过的资料后，即使请求刚好取消或查询预算刚好结束，仍允许进入 `persist`。保存和建任务使用 `context.WithoutCancel` 保留请求值、去掉请求截止时间，再分别附加自己的短预算；不启动脱离 handler 的写入 goroutine。
 
+视频申请在 `persist` 阶段调用 [saveVideoSnapshot](../backend/internal/tracker/ingest.go)，与普通采集和视频导入共用资料保存以及 UTC 日播放量、评论数写入。缺失值跳过日采样，零值照常保存。普通采集遇到指标写入失败会记告警并继续写入其他指标，公开申请则返回该阶段的存储错误，并保留此前提交的资料和指标。见 [视频快照回归测试](../backend/internal/tracker/video_snapshot_test.go)。
+
 ```mermaid
 flowchart TD
     A[check：读取任务] --> B{已有任务？}

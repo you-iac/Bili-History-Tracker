@@ -49,6 +49,7 @@ func (t *Tracker) IngestVideo(ctx context.Context, creator, id string, interval 
 	if states[id].Subscribed && states[id].Recorded {
 		return "existing", nil
 	}
+	started := time.Now()
 	video, err := t.queries.GetVideo(ctx, t.platform, id)
 	if err != nil {
 		return "failed", err
@@ -60,7 +61,7 @@ func (t *Tracker) IngestVideo(ctx context.Context, creator, id string, interval 
 		return "existing", nil
 	}
 	target := storage.Target{Platform: t.platform, TargetType: "video", TargetID: id, IntervalSeconds: int64(interval.Seconds())}
-	_, err = t.persistVideo(ctx, target, video)
+	_, err = t.persistVideo(ctx, target, video, started)
 	if err != nil {
 		return "failed", err
 	}
@@ -78,18 +79,47 @@ func (t *Tracker) IngestVideo(ctx context.Context, creator, id string, interval 
 }
 
 // persistVideo 供定时采集与显式导入共用指纹、版本、指标和成功日志处理。
-func (t *Tracker) persistVideo(ctx context.Context, target storage.Target, video source.Video) (storage.SaveResult, error) {
+// started 是上游查询开始时刻，用于让成功日志和失败日志使用同一耗时口径。
+func (t *Tracker) persistVideo(ctx context.Context, target storage.Target, video source.Video, started time.Time) (storage.SaveResult, error) {
 	fingerprint, err := storage.VideoFingerprint(video.Raw)
 	if err != nil {
 		return storage.SaveResult{}, err
 	}
-	result, err := t.store.SaveVideo(ctx, video, fingerprint)
+	return t.saveVideoSnapshot(ctx, t.store, video, fingerprint, func(result storage.SaveResult) {
+		t.log.Add(Entry{Time: started, Level: "info", Target: targetLabel(target), Action: "query_video", Message: "ok", Detail: fmt.Sprintf("seq=%d name=%s", result.Seq, video.Title), DurationMS: sinceMS(started), VersionAdded: result.VersionAdded})
+	}, func(err error) {
+		t.logMetricFailure("video", video.ID, err)
+	})
+}
+
+type videoSnapshotStore interface {
+	SaveVideo(context.Context, source.Video, storage.Fingerprint) (storage.SaveResult, error)
+	RecordMetric(context.Context, string, string, string, string, time.Time, int64) error
+}
+
+// saveVideoSnapshot 保存已校验的视频资料，再写同一 UTC 日窗口内有值的指标。
+// onSaved 在资料提交后、指标写入前记录成功日志。onMetricError 为 nil 时返回首个指标错误；
+// 普通采集传入告警回调，遇到错误后继续尝试其他指标。
+func (t *Tracker) saveVideoSnapshot(ctx context.Context, store videoSnapshotStore, video source.Video, fingerprint storage.Fingerprint, onSaved func(storage.SaveResult), onMetricError func(error)) (storage.SaveResult, error) {
+	result, err := store.SaveVideo(ctx, video, fingerprint)
 	if err != nil {
 		return result, errors.Join(ErrTargetStorage, err)
 	}
-	t.log.Add(Entry{Time: time.Now(), Level: "info", Target: targetLabel(target), Action: "query_video", Message: "ok", Detail: fmt.Sprintf("seq=%d name=%s", result.Seq, video.Title), VersionAdded: result.VersionAdded})
-	if video.ViewCount != nil {
-		t.recordMetric(ctx, "video", video.ID, "view", *video.ViewCount)
+	onSaved(result)
+	window := dayWindow(time.Now())
+	for _, metric := range []struct {
+		name  string
+		value *int64
+	}{{"view", video.ViewCount}, {"comment", video.CommentCount}} {
+		if metric.value == nil {
+			continue
+		}
+		if err := store.RecordMetric(ctx, t.platform, "video", video.ID, metric.name, window, *metric.value); err != nil {
+			if onMetricError == nil {
+				return result, errors.Join(ErrTargetStorage, err)
+			}
+			onMetricError(err)
+		}
 	}
 	return result, nil
 }

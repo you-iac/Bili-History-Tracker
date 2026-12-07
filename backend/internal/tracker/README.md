@@ -2,6 +2,8 @@
 
 后台循环查询：执行单个目标、算指纹、落库、记日志，并负责调度和经归属验证的显式视频导入。
 
+[quota.go](quota.go) 计算周期和积压需求，以可配置间隔逐步改变 30 秒启动配额，支持自动/手动模式和全平台 HTTP 冷却；[scheduler.go](scheduler.go) 均匀启动并限制两个执行槽。协议与边界见 [采集配额控制](../../../docs/scheduler-control.md)，验证见 [quota_test.go](quota_test.go)。
+
 > 与 [doc.go](doc.go) 的包注释保持一致；架构总览见 [docs/architecture.md](../../../docs/architecture.md)。
 
 ## 子模块协作

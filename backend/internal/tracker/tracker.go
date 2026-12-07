@@ -5,6 +5,7 @@ package tracker
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"sync"
@@ -23,27 +24,31 @@ type Querier interface {
 	GetCreator(ctx context.Context, platform, id string) (source.CreatorProfile, error)
 }
 
-// Tracker 对同一目标互斥执行；调度器串行，显式申请可有限并发。
+// Tracker 对同一目标互斥执行；调度器使用两个执行槽，显式申请可有限并发。
 // Stop/Wait 管理在途工作；已接收有效资料的申请使用独立预算保存，见 docs/request-stages.md。
 type Tracker struct {
-	store    *storage.Store
-	requests requestStore
-	budgets  RequestBudgets
-	queries  Querier
-	log      *Log
-	platform string
-	mu       sync.Mutex
-	running  map[string]bool
-	stopping bool
-	workers  sync.WaitGroup
-	workCtx  context.Context
-	stopWork context.CancelFunc
+	controlOnce sync.Once
+	control     *QuotaController
+	controlErr  error
+	activity    *CollectionActivity
+	store       *storage.Store
+	requests    requestStore
+	budgets     RequestBudgets
+	queries     Querier
+	log         *Log
+	platform    string
+	mu          sync.Mutex
+	running     map[string]bool
+	stopping    bool
+	workers     sync.WaitGroup
+	workCtx     context.Context
+	stopWork    context.CancelFunc
 }
 
 // New 创建 tracker。platform 是写入数据库的平台名。
 func New(store *storage.Store, queries Querier, log *Log, platform string) *Tracker {
 	workCtx, stopWork := context.WithCancel(context.Background())
-	return &Tracker{
+	t := &Tracker{
 		store:    store,
 		requests: store,
 		budgets:  DefaultRequestBudgets(),
@@ -54,28 +59,42 @@ func New(store *storage.Store, queries Querier, log *Log, platform string) *Trac
 		workCtx:  workCtx,
 		stopWork: stopWork,
 	}
+	t.activity = &CollectionActivity{tracker: t, started: time.Now(), writeID: rand.Text(), pending: make(map[int64]storage.CollectionWindow)}
+	return t
 }
+
+// CollectionActivity 返回当前 Tracker 所属的调度监测实例。
+func (t *Tracker) CollectionActivity() *CollectionActivity { return t.activity }
+
+// SetQuerier 只用于启动组装，必须在开放 HTTP 和启动调度之前调用。
+func (t *Tracker) SetQuerier(queries Querier) { t.queries = queries }
 
 // RunTarget 执行一次目标查询；同一目标正在执行时直接跳过。
 func (t *Tracker) RunTarget(ctx context.Context, target storage.Target) {
+	t.executeTarget(ctx, target)
+}
+
+// executeTarget 返回实际执行的结果；空字符串表示没有执行。
+func (t *Tracker) executeTarget(ctx context.Context, target storage.Target) string {
 	if t.beginTarget(target.TargetType, target.TargetID, false) != nil {
-		return
+		return ""
 	}
 	defer t.endTarget(target.TargetType, target.TargetID)
 	ctx, cancel := context.WithCancel(ctx)
 	stop := context.AfterFunc(t.workCtx, cancel)
 	defer stop()
 	defer cancel()
-	t.runTarget(ctx, target)
+	return t.runTarget(ctx, target)
 }
 
-func (t *Tracker) runTarget(ctx context.Context, target storage.Target) {
+func (t *Tracker) runTarget(ctx context.Context, target storage.Target) string {
 	switch target.TargetType {
 	case "creator":
-		t.runCreator(ctx, target)
+		return t.runCreator(ctx, target)
 	case "video":
-		t.runVideo(ctx, target)
+		return t.runVideo(ctx, target)
 	}
+	return ""
 }
 
 // RunNow 在后台异步执行一次目标查询，并把下次运行时间推后。
@@ -91,7 +110,7 @@ func (t *Tracker) RunNow(target storage.Target) {
 		t.runTarget(ctx, target)
 		interval := time.Duration(target.IntervalSeconds) * time.Second
 		if interval <= 0 {
-			interval = DefaultInterval
+			interval = t.TargetInterval()
 		}
 		_ = t.store.MarkTargetRun(ctx, target, time.Now(), time.Now().Add(interval))
 	}()
@@ -134,13 +153,13 @@ func (t *Tracker) endTarget(kind, id string) {
 	t.workers.Done()
 }
 
-func (t *Tracker) runVideo(ctx context.Context, target storage.Target) {
-	outcome := "query_failed"
+func (t *Tracker) runVideo(ctx context.Context, target storage.Target) (outcome string) {
+	outcome = "query_failed"
 	defer func() { t.recordOutcome(target, outcome) }()
 	started := time.Now()
 	video, err := t.queries.GetVideo(ctx, t.platform, target.TargetID)
 	if err == nil {
-		_, err = t.persistVideo(ctx, target, video)
+		_, err = t.persistVideo(ctx, target, video, started)
 	}
 	if err != nil {
 		outcome = errorMessage(err)
@@ -148,10 +167,11 @@ func (t *Tracker) runVideo(ctx context.Context, target storage.Target) {
 		return
 	}
 	outcome = "ok"
+	return
 }
 
-func (t *Tracker) runCreator(ctx context.Context, target storage.Target) {
-	outcome := "query_failed"
+func (t *Tracker) runCreator(ctx context.Context, target storage.Target) (outcome string) {
+	outcome = "query_failed"
 	defer func() { t.recordOutcome(target, outcome) }()
 	started := time.Now()
 	profile, err := t.queries.GetCreator(ctx, t.platform, target.TargetID)
@@ -186,13 +206,18 @@ func (t *Tracker) runCreator(ctx context.Context, target storage.Target) {
 	if profile.FollowerCount != nil {
 		t.recordMetric(ctx, "creator", target.TargetID, "follower", *profile.FollowerCount)
 	}
+	return
 }
 
 func (t *Tracker) recordMetric(ctx context.Context, subjectType, subjectID, metric string, value int64) {
 	if err := t.store.RecordMetric(ctx, t.platform, subjectType, subjectID, metric, dayWindow(time.Now()), value); err != nil {
-		t.log.Add(Entry{Time: time.Now(), Level: "warn", Target: subjectType + ":" + subjectID,
-			Action: "metric", Message: "store_failed", Detail: err.Error()})
+		t.logMetricFailure(subjectType, subjectID, err)
 	}
+}
+
+func (t *Tracker) logMetricFailure(subjectType, subjectID string, err error) {
+	t.log.Add(Entry{Time: time.Now(), Level: "warn", Target: subjectType + ":" + subjectID,
+		Action: "metric", Message: "store_failed", Detail: err.Error()})
 }
 
 func dayWindow(at time.Time) time.Time {

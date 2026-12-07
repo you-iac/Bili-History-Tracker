@@ -31,6 +31,7 @@
 | `GET /activity` | 动态与提醒：版本变化、采集异常、恢复 |
 | `GET /manage` | 关注管理：添加、间隔、立即刷新、停止关注 |
 | `GET /logs` | 采集记录：内存最近 500 条，可筛选分页 |
+| `GET/POST /manage/scheduler` | 配额配置、当前状态及控制历史；写入使用同源 JSON 和版本校验 |
 | `GET /detail/{type}/{id}` | 对象详情：指标、版本时间线、字段对比、业务快照 |
 | `GET /manage/metrics/{type}/{id}` | 趋势 JSON（7/30/90/全部） |
 | `GET /manage/targets/status` | 当前关注状态 JSON |
@@ -42,7 +43,7 @@
 
 ## 输入 / 输出 / 边界
 
-- **输入**：URL 参数（`q`、`sort`、`following`、`kind`、`tab`、`days`、`page`、`seq`）；表单（`type`、`id`、`interval_hours`）。BV、UID 和可本地解析的标准链接在入口规范化，短链和任意 URL 不传给上游。
+- **输入**包括筛选和分页 URL 参数，以及带 `type`、`id` 的管理表单。周期使用正整数 `interval_value` 与 `interval_unit`（`minutes`、`hours`、`days`），范围为 1 分钟至 30 天。旧表单的 `interval_hours` 仍可提交。BV、UID 和可本地解析的标准链接在入口规范化，短链和任意 URL 不传给上游。
 - **输出**：HTML 页面、指标和状态 JSON、仅供页面使用的`/manage/...`作者视频与导入交互；副作用是写 `tracking_targets`、触发 `RunNow`、读取 storage 和内存日志。
 - **它不认识**：B站端点、指纹算法、调度器内部；自身不直接请求上游。
 

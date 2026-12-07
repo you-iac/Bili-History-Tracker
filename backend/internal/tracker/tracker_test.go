@@ -19,13 +19,14 @@ type fakeQuerier struct {
 
 func (f *fakeQuerier) GetVideo(_ context.Context, platform, id string) (source.Video, error) {
 	view := int64(100)
+	comments := int64(7)
 	raw := []byte(fmt.Sprintf(`{"bvid":%q,"title":"T","desc":"D","pic":"https://i0.hdslb.com/a.jpg",`+
 		`"pubdate":1662438000,"duration":10,"dynamic":"","owner":{"mid":1,"name":"U"},`+
-		`"stat":{"view":%d},"pages":[]}`, id, view))
+		`"stat":{"view":%d,"reply":%d},"pages":[]}`, id, view, comments))
 	return source.Video{
 		Platform: platform, ID: id, Title: "T", Description: "D",
 		Creator:         source.Creator{ID: "1", Name: "U"},
-		DurationSeconds: 10, ViewCount: &view,
+		DurationSeconds: 10, ViewCount: &view, CommentCount: &comments,
 		ObservedAt: time.Now().UTC(), SourceURL: "https://example.test/view", Raw: raw,
 	}, nil
 }
@@ -78,6 +79,22 @@ func TestRunVideoStoresOneVersion(t *testing.T) {
 	if count != 1 {
 		t.Fatalf("version count = %d, want 1", count)
 	}
+	var commentColumn, commentSample, viewSample int64
+	if err := store.DB().QueryRow(`SELECT COALESCE(comment_count, -1) FROM videos WHERE video_id = ?`,
+		"BV1oa41137pj").Scan(&commentColumn); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DB().QueryRow(`SELECT value FROM metric_samples
+WHERE platform = 'bilibili' AND subject_type = 'video' AND subject_id = 'BV1oa41137pj' AND metric = 'comment'`).Scan(&commentSample); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DB().QueryRow(`SELECT value FROM metric_samples
+WHERE platform = 'bilibili' AND subject_type = 'video' AND subject_id = 'BV1oa41137pj' AND metric = 'view'`).Scan(&viewSample); err != nil {
+		t.Fatal(err)
+	}
+	if commentColumn != 7 || commentSample != 7 || viewSample != 100 {
+		t.Fatalf("comment column=%d comment sample=%d view sample=%d", commentColumn, commentSample, viewSample)
+	}
 }
 
 func TestRunCreatorDoesNotSubscribeVideos(t *testing.T) {
@@ -117,5 +134,25 @@ func TestRunCreatorDoesNotSubscribeVideos(t *testing.T) {
 	}
 	if len(targets) != 0 {
 		t.Fatalf("unselected targets created: %+v", targets)
+	}
+}
+
+type slowQuerier struct{ fakeQuerier }
+
+func (q *slowQuerier) GetVideo(ctx context.Context, platform, id string) (source.Video, error) {
+	time.Sleep(20 * time.Millisecond)
+	return q.fakeQuerier.GetVideo(ctx, platform, id)
+}
+
+func TestRunVideoSuccessLogMeasuresDuration(t *testing.T) {
+	trk, _, log := newTestTracker(t)
+	trk.queries = &slowQuerier{}
+	trk.RunTarget(context.Background(), storage.Target{
+		Platform: "bilibili", TargetType: "video", TargetID: "BV1oa41137pj",
+		IntervalSeconds: 10800,
+	})
+	entries := log.Recent(1)
+	if len(entries) != 1 || entries[0].Message != "ok" || entries[0].DurationMS < 15 {
+		t.Fatalf("success log duration = %+v, want >= 15ms", entries)
 	}
 }
