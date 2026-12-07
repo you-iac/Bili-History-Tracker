@@ -47,7 +47,7 @@ func (s *Service) Reconcile(ctx context.Context, kind, id string, force bool) (F
 	s.mu.Lock()
 	valid := base == s.state.ServerURL && f.epoch == s.serverEpoch
 	found := false
-	for _, current := range s.state.Follows {
+	for _, current := range s.followSliceLocked(kind, id) {
 		if current.Kind == kind && current.ID == id && sameFollow(current, f) {
 			found = true
 			break

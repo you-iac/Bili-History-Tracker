@@ -37,7 +37,7 @@ func (s *Service) readCurrent(ctx context.Context, kind, id string) (remote.Item
 		return cached.item, nil
 	}
 	// 关注摘要已落盘，重启后仍可在短TTL内直接使用当前公开资料。
-	for _, f := range s.state.Follows {
+	for _, f := range s.followSliceLocked(kind, id) {
 		if f.Kind == kind && f.ID == id && f.Summary != nil && f.Summary.MetadataSource == "bilibili" && f.Summary.MetadataAt > 0 && time.Since(time.UnixMilli(f.Summary.MetadataAt)) < time.Minute {
 			i := *f.Summary
 			s.mu.Unlock()
@@ -257,7 +257,7 @@ func (s *Service) syncLocalSummaries(ctx context.Context, kind string, ids []str
 	s.mu.Lock()
 	base, epoch := s.state.ServerURL, s.serverEpoch
 	if len(ids) == 0 {
-		for _, f := range s.state.Follows {
+		for _, f := range s.firstFollowsLocked(kind, 24) {
 			if f.Kind == kind {
 				ids = append(ids, f.ID)
 				if len(ids) == 24 {
@@ -280,11 +280,15 @@ func (s *Service) syncLocalSummaries(ctx context.Context, kind string, ids []str
 		requested[id] = true
 	}
 	targets, seeds := map[string]Follow{}, map[string]remote.Item{}
-	for _, f := range s.state.Follows {
+	for _, f := range s.followSliceLocked(kind, ids...) {
 		if f.Kind == kind && requested[f.ID] {
 			targets[f.ID] = f
 			seeds[f.ID] = followItem(f)
 		}
+	}
+	if err := s.readErrorLocked(); err != nil {
+		s.mu.Unlock()
+		return 0, err
 	}
 	selected := []string{}
 	for _, id := range ids {
@@ -319,7 +323,7 @@ func (s *Service) syncLocalSummaries(ctx context.Context, kind string, ids []str
 	if base != s.state.ServerURL || epoch != s.serverEpoch {
 		readErr = &Error{Message: "服务器已切换，请重新读取。", Status: 409}
 	} else {
-		next := s.copyState()
+		next := s.copyFollowsLocked(kind, selected...)
 		now := time.Now().UTC()
 		for index, f := range next.Follows {
 			original, ok := targets[f.ID]
@@ -334,6 +338,9 @@ func (s *Service) syncLocalSummaries(ctx context.Context, kind string, ids []str
 				readErr = err
 			}
 		}
+	}
+	if err := s.readErrorLocked(); err != nil {
+		call.count, readErr = 0, err
 	}
 	call.err = readErr
 	delete(s.summaryCalls, key)
@@ -350,7 +357,7 @@ func (s *Service) localDetail(ctx context.Context, base, kind, id string, page i
 	}
 	seed := remote.Item{Kind: kind, ID: id}
 	s.mu.Lock()
-	for _, f := range s.state.Follows {
+	for _, f := range s.followSliceLocked(kind, id) {
 		if f.Kind == kind && f.ID == id {
 			seed = followItem(f)
 			break

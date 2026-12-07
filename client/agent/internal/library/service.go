@@ -1,5 +1,6 @@
 // Package library 管理私人关注、平台当前资料、服务器历史与各自来源隔离的缓存。
-// 写入成功才更新内存；网络操作在锁外执行，取消关注不会请求服务器停采。见 docs/client-library.md。
+// SQLite 按条事务保存，写入成功才更新内存；网络操作在锁外执行，取消关注不会请求服务器停采。
+// 存储、旧 JSON 导入及公平队列见 docs/client-sqlite-library.md，协议见 docs/client-library.md。
 // 摘要同步独立于关注提交，范围匹配的详情才可作为离线缓存。
 // 浏览/后台核对、JSON业务失败和有界重试见 docs/public-response.md。
 // 自动关注、公开查询和退避队列见 docs/client-workspace.md；独立详情与匹配缓存见 docs/client-catalog.md；图片地址缓存见 docs/client-launch-media.md。
@@ -66,6 +67,9 @@ type Follow struct {
 	NextAttempt      *time.Time      `json:"next_attempt_at,omitempty"`
 }
 type state struct {
+	session      string
+	removed      []Follow
+	reindex      []string
 	Current      map[string]CurrentView `json:"current_profiles,omitempty"`
 	History      map[string]HistoryView `json:"detail_history,omitempty"`
 	Images       map[string]ImageRecord `json:"images,omitempty"`
@@ -76,6 +80,7 @@ type state struct {
 	Interactions *InteractionConfig     `json:"interactions,omitempty"`
 }
 type Page struct {
+	Error    string   `json:"error,omitempty"`
 	Items    []Follow `json:"items"`
 	Total    int      `json:"total"`
 	Page     int      `json:"page"`
@@ -84,6 +89,8 @@ type Page struct {
 	Videos   int      `json:"videos"`
 }
 type Service struct {
+	records               recordStorage
+	dbReadErr             error
 	current               CurrentSource
 	currentCache          map[string]currentRecord
 	currentCalls          map[string]*currentCall
@@ -124,14 +131,23 @@ func New(store Storage, client *remote.Client, sources ...CurrentSource) (*Servi
 	s.detailCurrentCalls = map[string]*detailCurrentCall{}
 	s.detailHistoryCalls = map[string]*detailHistoryCall{}
 	s.detailCurrentFailures = map[string]detailCurrentFailure{}
-	if err := store.LoadLibrary(&s.state); err != nil {
+	if records, ok := store.(recordStorage); ok {
+		s.records = records
+		if err := records.OpenLibrary(s.initializeRecords); err != nil {
+			return nil, err
+		}
+		if err := s.loadRecords(); err != nil {
+			return nil, errors.New("关注数据库无法读取，请先备份 library.db 后检查：" + err.Error())
+		}
+	} else if err := store.LoadLibrary(&s.state); err != nil {
 		return nil, errors.New("关注库无法读取，请先备份 library.json 后检查文件")
 	}
 	if s.state.Overview != nil && (!s.state.Overview.CatalogBased || s.state.Overview.CreatorLimit < 1 || s.state.Overview.VideoLimit < 1) {
 		s.state.Overview = nil
 	}
+	s.state.session = rand.Text()
 	base, err := remote.NormalizeBase(s.state.ServerURL)
-	if err != nil || base != s.state.ServerURL || s.state.Version != 1 || len(s.state.Follows) > 10000 {
+	if err != nil || base != s.state.ServerURL || s.state.Version != 1 {
 		return nil, errors.New("本地关注库格式无效，请备份 library.json 后检查")
 	}
 	seen := map[string]bool{}
@@ -186,9 +202,22 @@ func (s *Service) copyState() state {
 	return next
 }
 func (s *Service) save(next state) error {
-	if err := s.store.SaveLibrary(next); err != nil {
+	if err := s.readErrorLocked(); err != nil {
+		return err
+	}
+	var err error
+	if s.records != nil {
+		err = s.persistRecords(next)
+	} else {
+		err = s.store.SaveLibrary(next)
+	}
+	if err != nil {
 		return &Error{Message: "本地关注库保存失败，原数据未更改。", Status: 500}
 	}
+	if s.records != nil {
+		next.Follows = nil
+	}
+	next.removed, next.reindex = nil, nil
 	s.state = next
 	return nil
 }
@@ -206,6 +235,7 @@ func (s *Service) Configure(input string) error {
 		return nil
 	}
 	next := s.copyState()
+	next.Follows = append([]Follow{}, s.allFollowsLocked()...)
 	next.ServerURL = base
 	next.Overview = nil
 	next.Images = nil
@@ -267,13 +297,17 @@ func (s *Service) Add(kind, input string) (Follow, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, f := range s.state.Follows {
+	for _, f := range s.followSliceLocked(kind, id) {
 		if f.Kind == kind && f.ID == id {
 			return f, nil
 		}
 	}
-	if len(s.state.Follows) >= 10000 {
-		return Follow{}, &Error{Message: "本地关注已达10000项上限。", Status: 409}
+	count := s.countLocked()
+	if err := s.readErrorLocked(); err != nil {
+		return Follow{}, err
+	}
+	if count >= maxFollows {
+		return Follow{}, &Error{Message: "本地关注已达100000项上限。", Status: 409}
 	}
 	f := Follow{Identity: rand.Text(), Kind: kind, ID: id, AddedAt: time.Now().UTC(), Pending: true}
 	next := s.copyState()
@@ -288,14 +322,15 @@ func (s *Service) Remove(kind, id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.cancelBatchFollow(kind, id)
-	next := s.copyState()
+	next := s.copyFollowsLocked(kind, id)
 	for i, f := range next.Follows {
 		if f.Kind == kind && f.ID == id {
+			next.removed = append(next.removed, f)
 			next.Follows = append(next.Follows[:i], next.Follows[i+1:]...)
 			return s.save(next)
 		}
 	}
-	return nil
+	return s.readErrorLocked()
 }
 func (s *Service) List(kind, q string, page int) Page {
 	return s.ListFiltered(kind, q, page, false)
@@ -307,11 +342,14 @@ func (s *Service) ListFiltered(kind, q string, page int, pendingOnly bool) Page 
 func (s *Service) find(kind, id string) (Follow, string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, f := range s.state.Follows {
+	for _, f := range s.followSliceLocked(kind, id) {
 		if f.Kind == kind && f.ID == id {
 			f.epoch = s.serverEpoch
 			return f, s.state.ServerURL, nil
 		}
+	}
+	if err := s.readErrorLocked(); err != nil {
+		return Follow{}, "", err
 	}
 	return Follow{}, "", &Error{Message: "本地尚未关注此目标。", Status: 404}
 }
@@ -321,13 +359,16 @@ func (s *Service) update(original Follow, base string, change func(*Follow)) (Fo
 	if base != s.state.ServerURL || original.epoch != s.serverEpoch {
 		return Follow{}, &Error{Message: "服务器配置已更改，请重新刷新。", Status: 409}
 	}
-	next := s.copyState()
+	next := s.copyFollowsLocked(original.Kind, original.ID)
 	for i, f := range next.Follows {
 		if f.Kind == original.Kind && f.ID == original.ID && sameFollow(f, original) {
 			change(&next.Follows[i])
 			err := s.save(next)
 			return next.Follows[i], err
 		}
+	}
+	if err := s.readErrorLocked(); err != nil {
+		return Follow{}, err
 	}
 	return Follow{}, &Error{Message: "该项已在本地取消关注。", Status: 404}
 }
@@ -412,6 +453,7 @@ type PublicItem struct {
 	Followed bool `json:"followed"`
 }
 type PublicPage struct {
+	Error string       `json:"error,omitempty"`
 	Items []PublicItem `json:"items"`
 	Page  int          `json:"page"`
 	Limit int          `json:"limit"`
@@ -457,11 +499,22 @@ func (s *Service) Search(ctx context.Context, kind, q string, page int, options 
 	}
 	followed := map[string]bool{}
 	stats := map[string]creatorStats{}
-	if s.current != nil {
-		stats = localCreatorStats(s.state.Follows, time.Now())
+	if s.current != nil && kind == "creator" {
+		owners := []string{}
+		for _, item := range data.Items {
+			owners = append(owners, item.ID)
+		}
+		if len(owners) > 0 {
+			stats = s.creatorStatsLocked(time.Now(), owners...)
+		}
 	}
-	for _, f := range s.state.Follows {
-		followed[f.Kind+":"+f.ID] = true
+	for _, item := range data.Items {
+		for _, f := range s.followSliceLocked(item.Kind, item.ID) {
+			followed[targetKey(f.Kind, f.ID)] = true
+		}
+	}
+	if err := s.readErrorLocked(); err != nil {
+		return PublicPage{}, err
 	}
 	result := PublicPage{Items: []PublicItem{}, Page: data.Page, Limit: data.Limit, Total: data.Total}
 	for _, item := range data.Items {
@@ -474,6 +527,7 @@ func (s *Service) Search(ctx context.Context, kind, q string, page int, options 
 }
 
 type Dashboard struct {
+	Error     string           `json:"error,omitempty"`
 	Creators  int              `json:"creators"`
 	Videos    int              `json:"videos"`
 	Pending   int              `json:"pending"`
@@ -485,6 +539,9 @@ func (s *Service) Dashboard() Dashboard {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	d := Dashboard{ServerURL: s.state.ServerURL, Public: s.state.Overview}
+	if s.records != nil {
+		return s.dashboardRecordsLocked(d)
+	}
 	for _, f := range s.state.Follows {
 		if f.Kind == "creator" {
 			d.Creators++
@@ -558,12 +615,16 @@ func (s *Service) Detail(ctx context.Context, kind, id string, page int, seq int
 	s.mu.Lock()
 	base, epoch := s.state.ServerURL, s.serverEpoch
 	var original *Follow
-	for _, f := range s.state.Follows {
+	for _, f := range s.followSliceLocked(kind, normalized) {
 		if f.Kind == kind && f.ID == normalized {
 			copy := f
 			original = &copy
 			break
 		}
+	}
+	if err := s.readErrorLocked(); err != nil {
+		s.mu.Unlock()
+		return DetailView{}, err
 	}
 	s.mu.Unlock()
 	readStarted := time.Now()
@@ -584,11 +645,16 @@ func (s *Service) Detail(ctx context.Context, kind, id string, page int, seq int
 		s.mu.Lock()
 		currentRequest := base == s.state.ServerURL && epoch == s.serverEpoch
 		stillFollowed := false
-		for i, f := range s.state.Follows {
+		hintState := s.copyFollowsLocked(kind, normalized)
+		for i, f := range hintState.Follows {
 			if f.Kind == kind && f.ID == normalized && sameFollow(f, *original) {
 				stillFollowed = true
 				if currentRequest && hint != nil && f.Status != nil && f.LastError == "" && (f.Status.Tracking != hint.Tracking || f.Status.TrackingState != hint.TrackingState) {
-					s.state.Follows[i].CheckedAt = nil
+					hintState.Follows[i].CheckedAt = nil
+					if err := s.save(hintState); err != nil {
+						s.mu.Unlock()
+						return DetailView{}, err
+					}
 				}
 				break
 			}
@@ -612,7 +678,7 @@ func (s *Service) Detail(ctx context.Context, kind, id string, page int, seq int
 	}
 	if readErr == nil {
 		if original != nil && (s.current == nil || seq == 0) {
-			next := s.copyState()
+			next := s.copyFollowsLocked(kind, normalized)
 			for index, f := range next.Follows {
 				if f.Kind == kind && f.ID == normalized && sameFollow(f, *original) {
 					now := time.Now().UTC()
@@ -632,7 +698,7 @@ func (s *Service) Detail(ctx context.Context, kind, id string, page int, seq int
 		}
 		s.rememberSnapshotLocked(kind, normalized, data.SnapshotSeq, data.Snapshot)
 	}
-	for _, f := range s.state.Follows {
+	for _, f := range s.followSliceLocked(kind, normalized) {
 		if f.Kind == kind && f.ID == normalized {
 			copy := f
 			view.LocalFollow = &copy
@@ -641,7 +707,7 @@ func (s *Service) Detail(ctx context.Context, kind, id string, page int, seq int
 	}
 	if readErr != nil {
 		if s.current != nil && seq == 0 && original != nil && data.Item.MetadataSource != "" {
-			next := s.copyState()
+			next := s.copyFollowsLocked(kind, normalized)
 			for index, f := range next.Follows {
 				if f.Kind == kind && f.ID == normalized && sameFollow(f, *original) {
 					if setSummary(&next.Follows[index], data.Item, base, time.Now().UTC()) {

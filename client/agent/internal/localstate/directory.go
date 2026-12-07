@@ -27,6 +27,11 @@ func (s *Store) DirectoryInfo() DirectoryInfo {
 			info.Bytes += f.Size()
 		}
 	}
+	for _, name := range []string{"library.db", "library.db-wal", "library.db-shm"} {
+		if f, err := os.Stat(filepath.Join(s.directory, name)); err == nil {
+			info.Bytes += f.Size()
+		}
+	}
 	return info
 }
 
@@ -37,6 +42,13 @@ func (s *Store) SwitchDirectory(input string) error {
 	defer s.mu.Unlock()
 	if s.closed {
 		return errors.New("本地数据目录已关闭")
+	}
+	if s.library == nil {
+		if _, err := os.Lstat(filepath.Join(s.directory, "library.db")); err == nil {
+			return errors.New("请先打开关注数据库，再切换工作目录")
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
 	}
 	input = strings.TrimSpace(input)
 	if !filepath.IsAbs(input) {
@@ -106,11 +118,25 @@ func (s *Store) SwitchDirectory(input string) error {
 			return errors.New("目标写入失败，原目录仍有效；目标可能保留部分副本")
 		}
 	}
+	newDB, err := s.copyLibraryLocked(target)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if newDB != nil {
+			_ = newDB.Close()
+		}
+	}()
 	pointer, _ := json.Marshal(map[string]string{"data_directory": target})
 	if err = writeAt(s.anchor, "location.json", pointer); err != nil {
 		return errors.New("无法保存目录位置，原目录仍有效")
 	}
 	s.directory = target
+	if newDB != nil {
+		oldDB := s.library
+		s.library, newDB = newDB, nil
+		_ = oldDB.Close()
+	}
 	if release != nil {
 		s.leases[pathKey(target)] = release
 		release = nil

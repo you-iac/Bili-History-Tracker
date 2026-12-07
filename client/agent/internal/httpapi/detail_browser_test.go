@@ -76,6 +76,9 @@ func TestBrowserDetailWithRealAgent(t *testing.T) {
 	}))
 	defer upstream.Close()
 	store, err := localstate.New(t.TempDir())
+	if store != nil {
+		t.Cleanup(func() { _ = store.Close() })
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -108,10 +108,14 @@ func compareItems(a, b remote.Item, order string) int {
 	case "popular":
 		return descending(a.Metric, b.Metric)
 	case "views":
-		if a.Kind == "video" {
-			return descending(a.Metric, b.Metric)
+		// 混合目录也按每个项目自己的类型选指标，保证比较具有对称性。
+		views := func(i remote.Item) *int64 {
+			if i.Kind == "video" {
+				return i.Metric
+			}
+			return i.VideoViews
 		}
-		return descending(a.VideoViews, b.VideoViews)
+		return descending(views(a), views(b))
 	case "hot":
 		return descending(a.Growth, b.Growth)
 	case "published":
@@ -129,6 +133,9 @@ func (s *Service) ListCatalog(kind, q string, page, limit int, pendingOnly bool,
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	limit = pageLimit(limit)
+	if s.records != nil {
+		return s.catalogRecordsLocked(kind, q, page, limit, pendingOnly, order, owner, scanned...)
+	}
 	result := Page{Items: []Follow{}, Limit: limit}
 	exactID, _ := Normalize(kind, q)
 	if normalized, err := SearchQuery(kind, q); err == nil {
@@ -138,7 +145,7 @@ func (s *Service) ListCatalog(kind, q string, page, limit int, pendingOnly bool,
 	items := []Follow{}
 	stats := map[string]creatorStats{}
 	if s.current != nil {
-		stats = localCreatorStats(s.state.Follows, time.Now())
+		stats = s.creatorStatsLocked(time.Now())
 	}
 	known := map[string]bilibili.Video{}
 	if owner != "" && len(scanned) > 0 {
@@ -203,7 +210,7 @@ func (s *Service) ListCatalog(kind, q string, page, limit int, pendingOnly bool,
 func (s *Service) RememberDiscovery(id, owner string, video bilibili.Video) (Follow, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	next := s.copyState()
+	next := s.copyFollowsLocked("video", id)
 	for index, f := range next.Follows {
 		if f.Kind == "video" && f.ID == id {
 			next.Follows[index].DiscoveryOwnerID = owner
@@ -222,11 +229,11 @@ func (s *Service) ScanCatalog(videos []bilibili.Video, owner, q, order string, p
 	limit = pageLimit(limit)
 	followed := map[string]bool{}
 	exactID, _ := Normalize("video", q)
-	for _, f := range s.state.Follows {
-		if f.Kind == "video" {
-			followed[f.ID] = true
-		}
+	ids := []string{}
+	for _, v := range videos {
+		ids = append(ids, v.ID)
 	}
+	followed = s.followedIDsLocked("video", ids)
 	if normalized, err := SearchQuery("video", q); err == nil {
 		q = normalized
 	}
@@ -249,6 +256,9 @@ func (s *Service) ScanCatalog(videos []bilibili.Video, owner, q, order string, p
 		return items[i].ID < items[j].ID
 	})
 	result := PublicPage{Items: []PublicItem{}, Page: min(max(1, page), max(1, (len(items)+limit-1)/limit)), Limit: limit, Total: len(items)}
+	if err := s.readErrorLocked(); err != nil {
+		result.Error = err.Error()
+	}
 	start := (result.Page - 1) * limit
 	result.Items = append(result.Items, items[start:min(start+limit, len(items))]...)
 	return result

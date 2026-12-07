@@ -63,7 +63,7 @@ GUI 子系统由发行编译参数 `-H=windowsgui` 决定；给 GUI exe 添加�
 
 生产入口统一通过 `localstate.Open` 独占启动目录、全部指向目录及本实例迁移到的目录。Windows 用不共享的 `.bht.lock` 文件句柄，Linux/macOS 控制台用内核 `flock`；锁文件可以保留，实际占用由内核句柄决定，异常退出无需删除锁文件。锁名不依赖路径字符串哈希，同一文件的大小写与路径别名由文件系统裁决。
 
-目录切换先占用新目录，再校验目标、复制已知状态并更新启动指向；失败释放新占用，成功后保留原目录与新目录占用直至退出。已知状态包含 `library.json`、`history.json`、`scan.json` 和 `cookie.protected`。原文件保留，不覆盖其他非空目录，不自动合并多账号数据。
+目录切换先占用新目录，再校验目标、复制已知状态并更新启动指向；失败释放新占用，成功后保留原目录与新目录占用直至退出。已知状态包含 `library.db`、保留的旧 `library.json`、`history.json`、`scan.json` 和 `cookie.protected`；数据库使用一致性快照而非复制运行中的主文件，详见 [SQLite 关注库](client-sqlite-library.md)。原文件保留，不覆盖其他非空目录，不自动合并多账号数据。
 
 ## 单实例与本地安全
 

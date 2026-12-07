@@ -169,7 +169,7 @@ Agent 新增五个会话保护入口：`GET /api/current/{kind}/{id}`（可带 `
 
 当前资料响应为 `available/item/description/source/checked_at/cached`，可附 `server_url/snapshot_at/fallback_reason/read_error/cache_error/local_follow`。有资料时 `source` 为 platform 或 server，缓存由 cached 表达；无资料时 available=false且source可为空。当前适配器固定为bilibili，缓存平台命名空间隐含于此能力，未来扩展平台需一并扩展缓存键。平台资料 item.seq=0 且不声称服务器已记录；服务器资料的 seq、观测时间及快照创建时间分别保留。历史响应为 `record/target/metrics/server_url/checked_at/cached`，错误与缓存提示单独附加。
 
-`library.json` 增加独立的 `current_profiles`（最多2000目标）和 `detail_history`（最多200个目标/范围组合），保留原版本1及已有字段兼容。平台成功缓存有效5分钟，服务器回退缓存和失败退避1分钟；平台读取预算8秒、服务器回退5秒。在途请求合并，网络在锁外，迟到结果在回写前检查服务器代际和关注身份；取关不会被读取重新创建。旧版同服务器摘要可作为 server 来源资料缓存，旧默认详情仅回退30日历史，不能用于其他时间范围。切服保留平台公开缓存并清除服务器来源缓存。
+`library.db` 的 `caches` 表分别保存当前资料（最多2000目标）和独立历史（最多200个目标/范围组合），旧 JSON 缓存随首次导入保留，见 [SQLite 迁移](client-sqlite-library.md)。平台成功缓存有效5分钟，服务器回退缓存和失败退避1分钟；平台读取预算8秒、服务器回退5秒。在途请求合并，网络在锁外，迟到结果在回写前检查服务器代际和关注身份；取关不会被读取重新创建。旧版同服务器摘要可作为 server 来源资料缓存，旧默认详情仅回退30日历史，不能用于其他时间范围。切服保留平台公开缓存并清除服务器来源缓存。
 
 UP 视频区继续使用本地完整集合筛选排序分页，打开页面不逐项同步摘要、不申请任务、不发远端图片解析；单条“刷新资料”调用 Agent 当前资料入口。缺少图片地址保留占位。已有独立后台关注核对仍运行，费用不计入详情的2/3次 SQL预算。独立视频详情、总览、公开库及其他旧接口继续保留原流程，不声称它们都已优化。
 

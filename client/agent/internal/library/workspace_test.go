@@ -16,6 +16,9 @@ import (
 
 func TestAutomaticFollowPublicSearchAndOverview(t *testing.T) {
 	store, _ := localstate.New(t.TempDir())
+	if store != nil {
+		t.Cleanup(func() { _ = store.Close() })
+	}
 	var posts atomic.Int64
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -71,6 +74,9 @@ func TestAutomaticFollowPublicSearchAndOverview(t *testing.T) {
 
 func TestOverviewDropsOldSourceAndKeepsCacheOnReadFailure(t *testing.T) {
 	store, err := localstate.New(t.TempDir())
+	if store != nil {
+		t.Cleanup(func() { _ = store.Close() })
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,6 +127,9 @@ func TestOverviewDropsOldSourceAndKeepsCacheOnReadFailure(t *testing.T) {
 
 func TestDetailRejectsResponseFromPreviousServer(t *testing.T) {
 	store, _ := localstate.New(t.TempDir())
+	if store != nil {
+		t.Cleanup(func() { _ = store.Close() })
+	}
 	started, release := make(chan struct{}), make(chan struct{})
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		close(started)
@@ -159,6 +168,9 @@ func TestDetailRejectsResponseFromPreviousServer(t *testing.T) {
 
 func TestDetailOfflineCacheMatchesOnlyDefaultRange(t *testing.T) {
 	store, _ := localstate.New(t.TempDir())
+	if store != nil {
+		t.Cleanup(func() { _ = store.Close() })
+	}
 	var fail atomic.Bool
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -200,6 +212,9 @@ func TestDetailOfflineCacheMatchesOnlyDefaultRange(t *testing.T) {
 
 func TestFollowQueuesOfflineAndBackgroundRecovers(t *testing.T) {
 	store, _ := localstate.New(t.TempDir())
+	if store != nil {
+		t.Cleanup(func() { _ = store.Close() })
+	}
 	var ready atomic.Bool
 	var calls atomic.Int64
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -228,7 +243,11 @@ func TestFollowQueuesOfflineAndBackgroundRecovers(t *testing.T) {
 	}
 	ready.Store(true)
 	s.mu.Lock()
-	s.state.Follows[0].NextAttempt = nil
+	next := s.copyFollowsLocked("video", "BV17x411w7KC")
+	next.Follows[0].NextAttempt = nil
+	if err := s.save(next); err != nil {
+		t.Fatal(err)
+	}
 	s.mu.Unlock()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})

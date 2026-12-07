@@ -4,7 +4,7 @@
 - 当前状态：需求配额自动/手动控制已本地实现与验证，自动周期降级及生产容量验收仍待完成；副本诊断、离线模拟、真实接口测量和采集图表记录保留于下文。`develop` 的固定批次从 10 提高至 20（`d07f92d`）是此前基线；本地新实现改为需求配额和有界执行槽，尚未部署或取得生产积压收敛证据，也未确定 B站真实限流阈值。
 - 来源：用户在管理员控制台发现大量“数据较旧”，要求单独规划服务器采集积压治理。
 - 审查基线：`develop` 的 `e16e971`；实施前重新核对源码、工作区和实际服务器版本。
-- 关联：[Agent 核对队列公平性](2026-11-18-agent-reconciliation-fairness.md)、[跟踪失败阶梯降频](2026-11-20-tracker-failure-backoff.md)、[观察台状态口径](../docs/dashboard.md#状态与问题口径)、[循环查询架构](../docs/architecture.md#观察台与循环查询)。
+- 关联：[Agent 核对队列公平性](archive/2026-11-18-agent-reconciliation-fairness.md)、[跟踪失败阶梯降频](2026-11-20-tracker-failure-backoff.md)、[观察台状态口径](../docs/dashboard.md#状态与问题口径)、[循环查询架构](../docs/architecture.md#观察台与循环查询)。
 
 ## 问题与证据边界
 

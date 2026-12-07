@@ -60,6 +60,9 @@ func setup(t *testing.T) *harness {
 func setupWithPlatform(t *testing.T, platform scanner.Platform) *harness {
 	t.Helper()
 	store, err := localstate.New(t.TempDir())
+	if store != nil {
+		t.Cleanup(func() { _ = store.Close() })
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

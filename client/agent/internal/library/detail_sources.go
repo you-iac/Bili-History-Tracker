@@ -57,7 +57,7 @@ type detailCurrentFailure struct {
 
 func targetKey(kind, id string) string { return kind + ":" + id }
 func (s *Service) followIdentityLocked(kind, id string) string {
-	for _, f := range s.state.Follows {
+	for _, f := range s.followSliceLocked(kind, id) {
 		if f.Kind == kind && f.ID == id {
 			return f.Identity
 		}
@@ -66,7 +66,7 @@ func (s *Service) followIdentityLocked(kind, id string) string {
 }
 func (s *Service) decorateCurrentLocked(v CurrentView) CurrentView {
 	v.LocalFollow = nil
-	for _, f := range s.state.Follows {
+	for _, f := range s.followSliceLocked(v.Item.Kind, v.Item.ID) {
 		if f.Kind == v.Item.Kind && f.ID == v.Item.ID {
 			f.Data = nil
 			f.Current = nil
@@ -82,7 +82,7 @@ func (s *Service) cachedCurrentLocked(kind, id string) (CurrentView, bool) {
 	if v, ok := s.state.Current[targetKey(kind, id)]; ok && (v.Source == "platform" || v.Source == "server" && v.ServerURL == s.state.ServerURL) {
 		return v, true
 	}
-	for _, f := range s.state.Follows {
+	for _, f := range s.followSliceLocked(kind, id) {
 		if f.Kind != kind || f.ID != id || f.ServerURL != s.state.ServerURL {
 			continue
 		}
@@ -117,7 +117,7 @@ func (s *Service) cachedHistoryLocked(kind, id, days string) (HistoryView, bool)
 	if days != "30" {
 		return HistoryView{}, false
 	}
-	for _, f := range s.state.Follows {
+	for _, f := range s.followSliceLocked(kind, id) {
 		if f.Kind != kind || f.ID != id || f.ServerURL != s.state.ServerURL || f.Data == nil {
 			continue
 		}
@@ -153,7 +153,11 @@ func (s *Service) CurrentCache(kind, input string) (CurrentView, error) {
 	defer s.mu.Unlock()
 	v, _ := s.cachedCurrentLocked(kind, id)
 	v.Cached = v.Available
-	return s.decorateCurrentLocked(v), nil
+	v = s.decorateCurrentLocked(v)
+	if err := s.readErrorLocked(); err != nil {
+		return CurrentView{}, err
+	}
+	return v, nil
 }
 
 // Current 先使用有效缓存；平台失败才查服务器资料，所有来源失败时保留旧缓存。
@@ -166,6 +170,10 @@ func (s *Service) Current(ctx context.Context, kind, input string, refresh bool)
 	s.mu.Lock()
 	base, epoch := s.state.ServerURL, s.serverEpoch
 	identity := s.followIdentityLocked(kind, id)
+	if err := s.readErrorLocked(); err != nil {
+		s.mu.Unlock()
+		return CurrentView{}, err
+	}
 	key := targetKey(kind, id)
 	callKey := key + ":" + strconv.FormatUint(epoch, 10) + ":" + identity
 	if call := s.detailCurrentCalls[callKey]; call != nil {

@@ -1,10 +1,12 @@
 // Package localstate 管理可切换工作目录中的关注库、服务器配置、扫描状态与 Cookie。
 // Windows Cookie 使用当前用户 DPAPI 保护；其他平台仅在进程内保留，绝不明文回退。
-// 状态写入与目录迁移共用存储锁，先同步临时文件再原子替换；只迁移已知状态文件。
+// 关注使用 SQLite；其他状态先同步临时文件再原子替换。目录切换共用存储锁并生成数据库快照。
+// SQLite 迁移和恢复边界见 docs/client-sqlite-library.md；只迁移已知状态文件。
 // 初始目录保留启动指向，见 docs/client-workspace.md、docs/client-discovery.md。
 package localstate
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -19,6 +21,7 @@ type Store struct {
 	anchor    string
 	leases    map[string]func() error
 	closed    bool
+	library   *sql.DB
 }
 
 func New(directory string) (*Store, error) {
@@ -231,6 +234,10 @@ func (s *Store) Close() error {
 	defer s.mu.Unlock()
 	s.closed = true
 	var err error
+	if s.library != nil {
+		err = s.library.Close()
+		s.library = nil
+	}
 	for key, release := range s.leases {
 		err = errors.Join(err, release())
 		delete(s.leases, key)

@@ -224,7 +224,7 @@ func interactionHit(item bilibili.HistoryItem, sources []string) bool {
 func (s *Service) isFollowed(kind, id string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, follow := range s.state.Follows {
+	for _, follow := range s.followSliceLocked(kind, id) {
 		if follow.Kind == kind && follow.ID == id {
 			return true
 		}

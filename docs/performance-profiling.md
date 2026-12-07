@@ -53,7 +53,8 @@ BHT_API_RPS=10000 BHT_PPROF_ADDR=127.0.0.1:6060 ./bin/server
 **主机终端：**重放一种详情负载，90 秒窗口给采样留出启动时间：
 
 ```bash
-python scripts/perf/load_test.py --kind creator --duration 90 --concurrency 32 --json-out perf-creator-profile.json
+mkdir -p scripts/perf/.cache
+python scripts/perf/load_test.py --kind creator --duration 90 --concurrency 32 --json-out scripts/perf/.cache/perf-creator-profile.json
 ```
 
 **VM 终端二：**确认主机已通过预检、开始负载后，等待约 5～10 秒再采 30 秒 CPU：
