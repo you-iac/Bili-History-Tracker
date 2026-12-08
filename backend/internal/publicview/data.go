@@ -235,22 +235,23 @@ func decorate(data pageData, q query) pageData {
 		data.Issues[i].URL = detailURL("video", data.Issues[i].ID, "/?"+q.values().Encode()+"#availability")
 	}
 
+	// 实际页码由 reader 决定，URL 查询仅用于保留当前筛选和其他列表的状态。
 	for _, entry := range []struct {
 		p            *pager
-		page         int
 		name, anchor string
 	}{
-		{&data.CreatorPager, q.CreatorsPage, "creators_page", "creators"},
-		{&data.UpdatePager, q.UpdatesPage, "updates_page", "updates"},
-		{&data.IssuePager, q.IssuesPage, "issues_page", "availability"},
+		{&data.CreatorPager, "creators_page", "creators"},
+		{&data.UpdatePager, "updates_page", "updates"},
+		{&data.IssuePager, "issues_page", "availability"},
 	} {
-		entry.p.Page, entry.p.Param = entry.page, entry.name
-		entry.p.Previous, entry.p.Next = "", ""
-		if entry.page > 1 {
-			entry.p.Previous = q.link(entry.name, strconv.Itoa(entry.page-1), entry.anchor)
+		p := entry.p
+		p.Param = entry.name
+		p.Previous, p.Next = "", ""
+		if p.Page > 1 {
+			p.Previous = q.link(entry.name, strconv.Itoa(p.Page-1), entry.anchor)
 		}
-		if entry.page < entry.p.Pages {
-			entry.p.Next = q.link(entry.name, strconv.Itoa(entry.page+1), entry.anchor)
+		if p.Page >= 1 && p.Page < p.Pages {
+			p.Next = q.link(entry.name, strconv.Itoa(p.Page+1), entry.anchor)
 		}
 	}
 	data.AvailabilityURL = q.link("issue", "unavailable", "availability")

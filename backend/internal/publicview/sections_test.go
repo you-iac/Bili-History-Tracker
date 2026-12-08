@@ -4,11 +4,14 @@ package publicview
 import (
 	"context"
 	"errors"
+	"html"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
 	"time"
+
+	"bili-history-tracker/backend/internal/storage"
 )
 
 // Done 的通知用于确认跟随请求已经进入合并等待，避免依赖 sleep 的并发测试。
@@ -117,6 +120,49 @@ func TestSectionCacheRebuildsLinksWithCurrentOtherPages(t *testing.T) {
 	sectionRequest(s, "updates", "")
 	if len(s.cache) != 3 || r.versionCalls.Load() != 1 {
 		t.Fatal("different modules share cache identity")
+	}
+}
+
+// clampedPagerReader 模拟存储层把越界请求改为最后一页。
+type clampedPagerReader struct{ readerStub }
+
+func (r *clampedPagerReader) Catalog(ctx context.Context, platform string, f storage.CatalogFilter, now time.Time) (storage.ContentPage, error) {
+	f.Page = min(f.Page, 2)
+	return r.readerStub.Catalog(ctx, platform, f, now)
+}
+
+func (r *clampedPagerReader) Versions(_ context.Context, _, _, _, _ string, _, page, limit int) (storage.VersionPage, error) {
+	return storage.VersionPage{Page: min(page, 2), Limit: limit, Total: limit + 1}, nil
+}
+
+func TestOutOfRangePagerUsesClampedPage(t *testing.T) {
+	s, err := New(&clampedPagerReader{}, "bilibili")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ section, param, previous string }{
+		{"creators", "creators_page", "/?creators_page=1&issue=collection&issues_page=2&q=video&rank=growth&updates_page=2#creators"},
+		{"updates", "updates_page", "/?creators_page=2&issue=collection&issues_page=2&q=video&rank=growth&updates_page=1#updates"},
+		{"availability", "issues_page", "/?creators_page=2&issue=collection&issues_page=1&q=video&rank=growth&updates_page=2#availability"},
+	} {
+		t.Run(tc.section, func(t *testing.T) {
+			params := url.Values{
+				"creators_page": {"2"}, "updates_page": {"2"}, "issues_page": {"2"},
+				"q": {"video"}, "rank": {"growth"}, "issue": {"collection"},
+			}
+			params.Set(tc.param, "100")
+			query := "?" + params.Encode()
+			full := httptest.NewRecorder()
+			s.ServeHTTP(full, httptest.NewRequest("GET", "/"+query, nil))
+			for _, w := range []*httptest.ResponseRecorder{full, sectionRequest(s, tc.section, query)} {
+				body := w.Body.String()
+				if w.Code != 200 || strings.Contains(body, "100 / 2 页") ||
+					!strings.Contains(body, "2 / 2 页") ||
+					!strings.Contains(body, `data-public-param="`+tc.param+`" href="`+html.EscapeString(tc.previous)+`">上一页</a><span aria-disabled="true">下一页</span>`) {
+					t.Fatalf("status %d: expected page 2/2 with previous link %s and no next link", w.Code, tc.previous)
+				}
+			}
+		})
 	}
 }
 
