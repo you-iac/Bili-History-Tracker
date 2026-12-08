@@ -36,7 +36,7 @@ test('详情深链接保留目标和来源，非法标识不会被作为远程�
   assert.deepEqual(routeForHash('#creators/593014440?scope=public'),{view:'detail',kind:'creator',id:'593014440',scope:'public',section:'creators',hash:'#creators/593014440?scope=public'});
   assert.equal(detailHref('video','BV17x411w7KC'),'#videos/BV17x411w7KC');
   assert.equal(viewForHash('#videos/BV17x411w7KC'),'detail');
-  assert.equal(routeForHash('#videos?scope=public').scope,'public');
+  assert.equal(routeForHash('#videos?scope=public').hash,'#videos');
   for(const invalid of ['#creators/../../settings','#creators/%31','#videos/javascript:alert(1)','#creators/123/extra','#settings/123'])assert.equal(viewForHash(invalid),'overview');
 });
 

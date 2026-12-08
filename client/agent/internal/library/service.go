@@ -470,6 +470,15 @@ type PublicPage struct {
 }
 
 func (s *Service) Search(ctx context.Context, kind, q string, page int, options ...remote.CatalogOptions) (PublicPage, error) {
+	return s.search(ctx, kind, q, page, true, options...)
+}
+
+// SearchRecorded reads only the server's saved records, without fetching current platform metadata.
+func (s *Service) SearchRecorded(ctx context.Context, kind, q string, page int) (PublicPage, error) {
+	return s.search(ctx, kind, q, page, false)
+}
+
+func (s *Service) search(ctx context.Context, kind, q string, page int, hydrate bool, options ...remote.CatalogOptions) (PublicPage, error) {
 	id := ""
 	if normalized, err := Normalize(kind, q); err == nil {
 		id = normalized
@@ -477,7 +486,7 @@ func (s *Service) Search(ctx context.Context, kind, q string, page int, options 
 	s.mu.Lock()
 	base, epoch := s.state.ServerURL, s.serverEpoch
 	s.mu.Unlock()
-	if s.current != nil {
+	if hydrate && s.current != nil {
 		if len(options) == 0 {
 			options = []remote.CatalogOptions{{Identity: true}}
 		} else {
@@ -488,7 +497,7 @@ func (s *Service) Search(ctx context.Context, kind, q string, page int, options 
 	if err != nil {
 		return PublicPage{}, err
 	}
-	if s.current != nil && len(data.Items) > 0 {
+	if hydrate && s.current != nil && len(data.Items) > 0 {
 		ids, seeds := []string{}, map[string]remote.Item{}
 		for _, item := range data.Items {
 			ids = append(ids, item.ID)
@@ -508,7 +517,7 @@ func (s *Service) Search(ctx context.Context, kind, q string, page int, options 
 	}
 	followed := map[string]bool{}
 	stats := map[string]creatorStats{}
-	if s.current != nil && kind == "creator" {
+	if hydrate && s.current != nil && kind == "creator" {
 		owners := []string{}
 		for _, item := range data.Items {
 			owners = append(owners, item.ID)
@@ -527,7 +536,7 @@ func (s *Service) Search(ctx context.Context, kind, q string, page int, options 
 	}
 	result := PublicPage{Items: []PublicItem{}, Page: data.Page, Limit: data.Limit, Total: data.Total}
 	for _, item := range data.Items {
-		if s.current != nil && kind == "creator" {
+		if hydrate && s.current != nil && kind == "creator" {
 			item = applyLocalStats(item, stats)
 		}
 		result.Items = append(result.Items, PublicItem{Item: item, Followed: followed[item.Kind+":"+item.ID]})
@@ -564,6 +573,15 @@ func (s *Service) Dashboard() Dashboard {
 	return d
 }
 func (s *Service) RefreshOverview(ctx context.Context) (Dashboard, error) {
+	return s.refreshOverview(ctx, true)
+}
+
+// RefreshOverviewSummary reads the server's counts without hydrating catalog entries from Bilibili.
+func (s *Service) RefreshOverviewSummary(ctx context.Context) (Dashboard, error) {
+	return s.refreshOverview(ctx, false)
+}
+
+func (s *Service) refreshOverview(ctx context.Context, hydrate bool) (Dashboard, error) {
 	s.mu.Lock()
 	base, epoch := s.state.ServerURL, s.serverEpoch
 	s.mu.Unlock()
@@ -571,7 +589,7 @@ func (s *Service) RefreshOverview(ctx context.Context) (Dashboard, error) {
 	if err != nil {
 		return s.Dashboard(), err
 	}
-	if s.current != nil {
+	if hydrate && s.current != nil {
 		for _, group := range []struct {
 			kind  string
 			items *[]remote.Item

@@ -4,7 +4,7 @@ package frontend
 
 import "embed"
 
-//go:embed index.html app.css catalog.css app.js library.js history.js new-uploads.js navigation.js cards.js detail.js detail-sources.mjs creator-videos.js images.js trend.mjs view.mjs favicon.svg
+//go:embed index.html app.css catalog.css app.js library.js follow-search.js history.js new-uploads.js navigation.js cards.js detail.js detail-sources.mjs creator-videos.js images.js trend.mjs view.mjs favicon.svg
 var Files embed.FS
 
 // ReadOnlyFiles 只共享纯展示模块：数字/稳定字段差异和真实日采样图。

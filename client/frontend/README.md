@@ -1,6 +1,6 @@
 # 浏览器界面
 
-状态：已实现侧栏总览、可调大小卡片库、独立详情趋势/版本对比、总览分页、公开搜索、自动关注及设置页（服务器/目录/Cookie），保留投稿发现与导出；默认自动连接，头像/封面按需加载。总览只读服务器既有UP/视频库，不展示需要新增后端接口的全局跟踪数和近期版本动态。公开库排序与 UP 新投稿统计需同步更新 backend，口径见 [目录说明](../../docs/client-catalog.md)。共同需求见 [客户端说明](../README.md)，实现与验证见 [工作台说明](../../docs/client-workspace.md) 和 [关注接入](../../docs/client-library.md)。
+状态：已实现侧栏总览、可调大小卡片库、独立详情趋势/版本对比、总览计数和公开页链接、添加关注时按需搜索、自动关注及设置页（服务器/目录/Cookie），保留投稿发现与导出；默认自动连接，头像/封面按需加载。总览只读服务器既有UP/视频库，不展示需要新增后端接口的全局跟踪数和近期版本动态。个人库与 UP 新投稿统计口径见 [目录说明](../../docs/client-catalog.md)。共同需求见 [客户端说明](../README.md)，实现与验证见 [工作台说明](../../docs/client-workspace.md) 和 [关注接入](../../docs/client-library.md)。
 
 主要职责：
 
@@ -8,7 +8,8 @@
 - [app.js](app.js)：同源会话交换、Cookie 提交与清除、扫描轮询、取消/继续、分页和导出；敏感值不写入浏览器存储。
 - [navigation.js](navigation.js)：白名单路由、侧栏与移动导航；页面切换不终止后台任务。
 - [history.js](history.js)：本地观看历史、会话就绪后的自动同步、视频/UP 主详情入口、未关注筛选和显式关注，卡片大小与库共用偏好及 30/20/12 项分页；状态并发测试见 [history.test.mjs](history.test.mjs)，行为与边界见 [目录说明](../../docs/client-catalog.md#观看历史)。
-- [library.js](library.js)：总览、公开库搜索、自动关注、设置与分页总览；详情使用独立路由；文本使用 `textContent`，所有远程请求经 Agent。
+- [library.js](library.js)：总览、个人库、自动关注和设置；详情使用独立路由；文本使用 `textContent`，所有远程请求经 Agent。
+- [follow-search.js](follow-search.js)：添加关注对话框内按需搜索服务器记录，拦截空条件，旧请求不能覆盖新查询。
 - [cards.js](cards.js)、[catalog.css](catalog.css)：响应式卡片与三档内容密度。
 - [creator-videos.js](creator-videos.js)：详情内已关注/未关注投稿，搜索、排序、扫描与关注操作；关注本页采用最多10项的串行批量确认，失败保留在卡片，见 [设计](../../docs/client-batch-follow.md)。
 - [detail.js](detail.js)、[detail-sources.mjs](detail-sources.mjs)、[trend.mjs](trend.mjs)：作者平台资料与服务器历史独立展示、缓存先展示、UTC采样、版本/比较按需；独立视频详情保留兼容路径，见 [来源设计](../../docs/client-detail-data-sources.md)、[读取测试](detail-sources.test.mjs) 及 [趋势测试](trend.test.mjs)。

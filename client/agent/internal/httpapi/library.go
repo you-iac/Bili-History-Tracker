@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"bili-history-tracker/client/agent/internal/bilibili"
 	"bili-history-tracker/client/agent/internal/library"
@@ -88,7 +89,26 @@ func (s *Server) libraryRoutes() {
 		writeJSON(w, 200, data)
 	})
 	s.mux.HandleFunc("POST /api/overview/refresh", func(w http.ResponseWriter, r *http.Request) {
-		data, err := s.library.RefreshOverview(r.Context())
+		read := s.library.RefreshOverview
+		if r.URL.Query().Get("summary") == "1" {
+			read = s.library.RefreshOverviewSummary
+		}
+		data, err := read(r.Context())
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		writeJSON(w, 200, data)
+	})
+	s.mux.HandleFunc("GET /api/remote/search", func(w http.ResponseWriter, r *http.Request) {
+		kind := r.URL.Query().Get("kind")
+		page, pageErr := positivePage(r, "page")
+		q, queryErr := library.SearchQuery(kind, r.URL.Query().Get("q"))
+		if (kind != "creator" && kind != "video") || pageErr != nil || queryErr != nil || strings.TrimSpace(q) == "" || len(q) > 300 {
+			apiError(w, 400, "invalid_input", "请输入有效的关键词或目标标识。")
+			return
+		}
+		data, err := s.library.SearchRecorded(r.Context(), kind, q, page)
 		if err != nil {
 			writeError(w, err)
 			return

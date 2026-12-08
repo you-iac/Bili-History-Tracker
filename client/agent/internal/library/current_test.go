@@ -303,3 +303,39 @@ func TestLocalDetailRetainsCachedMetadataWhenBothSourcesFail(t *testing.T) {
 		t.Fatal(view, err)
 	}
 }
+
+func TestRecordedSearchAndSummaryDoNotCallPlatform(t *testing.T) {
+	var platformCalls atomic.Int64
+	current := currentFunc(func(_ context.Context, kind, id string) (bilibili.Metadata, error) {
+		platformCalls.Add(1)
+		return currentData(kind, id), nil
+	})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		kind, id := "creator", "123"
+		if r.URL.Path == "/videos" {
+			kind, id = "video", "BV17x411w7KC"
+		} else if r.URL.Path != "/creators" {
+			t.Errorf("unexpected endpoint %s", r.URL)
+			w.WriteHeader(404)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"page": 1, "limit": 18, "total": 42, "items": []remote.Item{{Kind: kind, ID: id, Name: "服务器记录"}}})
+	}))
+	defer server.Close()
+	s, err := New(&currentStore{}, remote.New(nil), current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Configure(server.URL); err != nil {
+		t.Fatal(err)
+	}
+	p, err := s.SearchRecorded(context.Background(), "creator", "名称", 1)
+	if err != nil || len(p.Items) != 1 || p.Items[0].Name != "服务器记录" {
+		t.Fatal(p, err)
+	}
+	d, err := s.RefreshOverviewSummary(context.Background())
+	if err != nil || d.Public == nil || d.Public.Summary.Creators != 42 || d.Public.Summary.Videos != 42 || platformCalls.Load() != 0 {
+		t.Fatal(d, err, platformCalls.Load())
+	}
+}
