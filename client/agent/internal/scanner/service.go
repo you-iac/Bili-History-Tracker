@@ -2,6 +2,7 @@
 // 平台请求在互斥锁外执行，任务不绑定网页请求；每页结果与续页位置一起落盘。
 // 只枚举当前可见投稿，不创建服务器跟踪、自动规则或下载。见 docs/client-discovery.md。
 // metadata.go 将同一本地Cookie受控用于明确目标的当前资料查询，见 docs/local-first-metadata.md。
+// uploads.go 提供与手动任务隔离的后台投稿分页，见 docs/client-new-uploads.md。
 package scanner
 
 import (
@@ -77,18 +78,22 @@ type Result struct {
 }
 
 type Service struct {
-	mu          sync.Mutex
-	historyMu   sync.Mutex
-	api         Platform
-	store       Storage
-	cookie      string
-	account     *bilibili.Account
-	configuring bool
-	closed      bool
-	job         *Job
-	cancel      context.CancelFunc
-	wg          sync.WaitGroup
-	delay       time.Duration
+	mu              sync.Mutex
+	historyMu       sync.Mutex
+	uploadMu        sync.Mutex
+	uploadKeys      bilibili.Keys
+	uploadCookie    string
+	uploadKeysUntil time.Time
+	api             Platform
+	store           Storage
+	cookie          string
+	account         *bilibili.Account
+	configuring     bool
+	closed          bool
+	job             *Job
+	cancel          context.CancelFunc
+	wg              sync.WaitGroup
+	delay           time.Duration
 }
 
 func New(api Platform, store Storage, pageDelay time.Duration) (*Service, error) {

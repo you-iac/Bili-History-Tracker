@@ -2,6 +2,7 @@
 import {stateLabel, progress, publishedAt, rangeLabel} from './view.mjs';
 import {initLibrary} from './library.js';
 import {initHistory} from './history.js';
+import {initNewUploads} from './new-uploads.js';
 import {initNavigation} from './navigation.js';
 
 const $ = id => document.getElementById(id);
@@ -22,7 +23,7 @@ function connection(text, isOnline) {
 async function request(path, options = {}) {
   const method = options.method || 'GET';
   let response;
-  const longOperation = path.startsWith('/api/follows') || path.startsWith('/api/library/') || path.startsWith('/api/history') || path === '/api/interactions/run';
+  const longOperation = path.startsWith('/api/follows') || path.startsWith('/api/library/') || path.startsWith('/api/history') || path.startsWith('/api/new-uploads/')&&path.endsWith('/follow') || path === '/api/interactions/run';
   const timeout = longOperation ? 100000 : 25000;
   try {
     response = await fetch(path, {credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(timeout),...options,
@@ -45,13 +46,16 @@ async function api(path, options) { return (await request(path, options)).json()
 let navigation;
 const libraryUI = initLibrary({api,notify,navigate:view=>navigation.navigate(view),onScan:id => {navigation.navigate('discovery');$('creator-input').value=id;setTimeout(()=>$('creator-input').focus(),0);}});
 const historyUI = initHistory({api,notify});
+const uploadsUI = initNewUploads({api,notify});
 navigation=initNavigation((view,route)=>{
   libraryUI.show(view,route).catch(error=>notify(error.message,true));
   if(view==='history')void historyUI.show();else historyUI.leave();
+  if(view==='new-uploads')void uploadsUI.show();else uploadsUI.leave();
 });
 function buttons() {
 	libraryUI.setConnected(connected && online);
   historyUI.setConnected(connected && online,config?.configured);
+  uploadsUI.setConnected(connected && online);
   const usable = connected && online && !busyAction;
   const running = job?.state === 'running' || job?.state === 'cancelling';
   $('scan-nav-badge').hidden = !running;

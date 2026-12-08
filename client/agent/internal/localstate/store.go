@@ -2,6 +2,7 @@
 // Windows Cookie 使用当前用户 DPAPI 保护；其他平台仅在进程内保留，绝不明文回退。
 // 关注使用 SQLite；其他状态先同步临时文件再原子替换。目录切换共用存储锁并生成数据库快照。
 // SQLite 迁移和恢复边界见 docs/client-sqlite-library.md；只迁移已知状态文件。
+// config/client.json 为非敏感投稿参数，运行进度不写回该文件，见 docs/client-new-uploads.md。
 // 初始目录保留启动指向，见 docs/client-workspace.md、docs/client-discovery.md。
 package localstate
 

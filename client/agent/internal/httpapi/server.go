@@ -52,6 +52,8 @@ func New(service *scanner.Service, address string, collection *library.Service, 
 	s.libraryRoutes()
 	s.historyRoutes()
 	s.interactionRoutes()
+	s.library.SetUploadSource(service)
+	s.uploadRoutes()
 	s.mux.HandleFunc("POST /api/session", s.connect)
 	s.mux.HandleFunc("GET /api/session", func(w http.ResponseWriter, r *http.Request) {
 		current, _ := s.session(r)
@@ -62,6 +64,10 @@ func New(service *scanner.Service, address string, collection *library.Service, 
 	s.mux.HandleFunc("POST /api/config/validate", func(w http.ResponseWriter, r *http.Request) {
 		a, err := s.service.Validate(r.Context())
 		if err != nil {
+			writeError(w, err)
+			return
+		}
+		if err = s.library.UploadsCredentialsChanged(); err != nil {
 			writeError(w, err)
 			return
 		}
@@ -209,6 +215,10 @@ func (s *Server) saveCookie(w http.ResponseWriter, r *http.Request) {
 	}
 	a, err := s.service.Configure(r.Context(), input.Cookie)
 	if err != nil {
+		writeError(w, err)
+		return
+	}
+	if err = s.library.UploadsCredentialsChanged(); err != nil {
 		writeError(w, err)
 		return
 	}

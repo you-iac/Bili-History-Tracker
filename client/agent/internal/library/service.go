@@ -7,6 +7,7 @@
 // 正常Agent注入CurrentSource，当前资料本地查询、历史批读与UP本地汇总见 docs/local-first-metadata.md。
 // 平台优先、服务器资料回退和并发约定见 detail_sources.go 与 docs/client-detail-data-sources.md。
 // 关注本页在服务器确认后才保存个人关注，独立于单条本地优先流程，见 batch.go 与 docs/client-batch-follow.md。
+// 新投稿按本地关注 UP 在共用后台调度中获取；资料/断点同库存储，文件配置见 docs/client-new-uploads.md。
 package library
 
 import (
@@ -89,6 +90,8 @@ type Page struct {
 	Videos   int      `json:"videos"`
 }
 type Service struct {
+	uploads               uploadsState
+	uploadSource          UploadSource
 	records               recordStorage
 	dbReadErr             error
 	current               CurrentSource
@@ -119,6 +122,7 @@ type Service struct {
 func New(store Storage, client *remote.Client, sources ...CurrentSource) (*Service, error) {
 	s := &Service{store: store, client: client, state: state{Version: 1, Follows: []Follow{}}, inFlight: map[string]bool{}, wake: make(chan struct{}, 1), interactionWake: make(chan struct{}, 1), imageCalls: map[string]*imageCall{}, imageErrors: map[string]imageFailure{}, imageSlots: make(chan struct{}, 4), summaryCalls: map[string]*summaryCall{}}
 	s.currentCache = map[string]currentRecord{}
+	s.uploads.wake = make(chan struct{}, 1)
 	s.batchRequests = map[string]*batchFollowCall{}
 	s.batchUncertain = map[string]bool{}
 	s.currentCalls = map[string]*currentCall{}
@@ -434,6 +438,11 @@ func (s *Service) Follow(ctx context.Context, kind, input string) (Follow, error
 	if err != nil {
 		return f, err
 	}
+	return s.followSaved(ctx, f)
+}
+
+// followSaved 确认已经保存的关注，不再调用 Add，取消后不会被第二次新增复活。
+func (s *Service) followSaved(ctx context.Context, f Follow) (Follow, error) {
 	ctx, cancel := context.WithTimeout(ctx, reconcileTimeout)
 	defer cancel()
 	updated, err := s.Submit(ctx, f.Kind, f.ID)

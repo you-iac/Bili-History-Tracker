@@ -92,26 +92,9 @@ func (s *Service) SetInteractionSettings(cfg InteractionConfig) (InteractionConf
 	return cfg, nil
 }
 
-// RunInteractions 与 Agent 生命周期绑定；按配置频率执行历史同步、互动重查和自动关注。
+// RunInteractions 保留旧调用入口，委派共用调度；新入口使用 RunBackground。
 func (s *Service) RunInteractions(ctx context.Context) {
-	timer := time.NewTimer(5 * time.Second)
-	defer timer.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-s.interactionWake:
-		case <-timer.C:
-		}
-		_ = s.runInteractionsOnce(ctx, false)
-		if !timer.Stop() {
-			select {
-			case <-timer.C:
-			default:
-			}
-		}
-		timer.Reset(s.interactionInterval())
-	}
+	s.RunBackground(ctx)
 }
 
 // RunInteractionsOnce 手动执行一轮；不检查 Enabled，供设置页立即触发。
