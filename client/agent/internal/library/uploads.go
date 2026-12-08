@@ -344,21 +344,66 @@ func (s *Service) saveUploadPage(j uploadJob, result bilibili.Page, now time.Tim
 		if err != nil {
 			return err
 		}
-		if _, err = tx.Exec("DELETE FROM discovered_videos WHERE published<? OR NOT EXISTS(SELECT 1 FROM creator_video_sources s WHERE s.video_id=discovered_videos.video_id)", now.Add(-90*24*time.Hour).Unix()); err != nil {
+		if err = pruneUploadCache(tx, now); err != nil {
 			return err
-		}
-		var count int
-		if err = tx.QueryRow("SELECT COUNT(*) FROM discovered_videos").Scan(&count); err != nil {
-			return err
-		}
-		if count > 100000 {
-			return &bilibili.Error{Code: "capacity", Message: "新投稿缓存达到 100000 条，请缩小时间范围；本轮未标记完成。"}
 		}
 		return tx.Commit()
 	})
 }
 
 // UploadCheck 是可查询的 UP 任务事实；毫秒时间戳为零表示尚无相应记录。
+const (
+	uploadCacheLimit     = 100000
+	uploadCacheHighWater = uploadCacheLimit * 4 / 5
+	uploadCacheMaxAge    = 90 * 24 * time.Hour
+)
+
+// pruneUploadCache 与新页保存在同一事务。先清孤儿，超过高水位再清过期候选，
+// 仍超过容量才按需回收已取关 UP 的独有缓存；任何当前关注来源都会保护未过期视频。
+func pruneUploadCache(tx *sql.Tx, now time.Time) error {
+	if _, err := tx.Exec(`DELETE FROM discovered_videos
+WHERE NOT EXISTS(SELECT 1 FROM creator_video_sources s WHERE s.video_id=discovered_videos.video_id)`); err != nil {
+		return err
+	}
+	var count int
+	if err := tx.QueryRow("SELECT COUNT(*) FROM discovered_videos").Scan(&count); err != nil || count <= uploadCacheHighWater {
+		return err
+	}
+	expired, err := tx.Exec("DELETE FROM discovered_videos WHERE published<?", now.Add(-uploadCacheMaxAge).Unix())
+	if err != nil {
+		return err
+	}
+	removed, err := expired.RowsAffected()
+	if err != nil {
+		return err
+	}
+	excess := count - int(removed) - uploadCacheLimit
+	if excess <= 0 {
+		return nil
+	}
+	// 按发布日期从旧到新回收，保留其余可供重新关注复用的缓存。
+	evicted, err := tx.Exec(`DELETE FROM discovered_videos WHERE video_id IN (
+ SELECT v.video_id FROM discovered_videos v
+ WHERE NOT EXISTS (
+  SELECT 1 FROM creator_video_sources s
+  JOIN follows f ON f.kind='creator' AND f.id=s.creator_id
+  WHERE s.video_id=v.video_id
+ )
+ ORDER BY v.published ASC,v.video_id ASC LIMIT ?
+)`, excess)
+	if err != nil {
+		return err
+	}
+	removed, err = evicted.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if removed < int64(excess) {
+		return &bilibili.Error{Code: "capacity", Message: "新投稿缓存达到 100000 条，已无足够可回收的候选；本轮未标记完成。"}
+	}
+	return nil
+}
+
 type UploadCheck struct {
 	CreatorID   string `json:"creator_id"`
 	Name        string `json:"name"`

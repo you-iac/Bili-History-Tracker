@@ -14,38 +14,38 @@ func (c *Client) SetRequestInterval(interval time.Duration) {
 	c.requestMu.Unlock()
 }
 
+// waitRequest 仅在实际放行时记账；等待者醒来后重新争取许可，不预留未来时隙。
 func (c *Client) waitRequest(ctx context.Context) error {
-	c.requestMu.Lock()
-	now := time.Now()
-	if c.requestInterval <= 0 {
-		c.requestMu.Unlock()
-		return ctx.Err()
-	}
-	if now.Before(c.requestCooldown) {
-		delay := time.Until(c.requestCooldown)
-		c.requestMu.Unlock()
-		return &Error{Code: "rate_limited", Message: "B站请求正在冷却，请稍后重试。", RetryAfter: delay}
-	}
-	start := c.requestNext
-	if now.After(start) {
-		start = now
-	}
-	c.requestNext = start.Add(c.requestInterval)
-	c.requestMu.Unlock()
-	t := time.NewTimer(time.Until(start))
-	defer t.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-t.C:
-		// 排队期间别的请求也可能触发限流，发出请求前再次检查共享冷却。
+	for {
 		c.requestMu.Lock()
-		remaining := time.Until(c.requestCooldown)
-		c.requestMu.Unlock()
-		if remaining > 0 {
-			return &Error{Code: "rate_limited", Message: "B站请求正在冷却，请稍后重试。", RetryAfter: remaining}
+		if err := ctx.Err(); err != nil {
+			c.requestMu.Unlock()
+			return err
 		}
-		return ctx.Err()
+		if c.requestInterval <= 0 {
+			c.requestMu.Unlock()
+			return nil
+		}
+		now := time.Now()
+		if delay := c.requestCooldown.Sub(now); delay > 0 {
+			c.requestMu.Unlock()
+			return &Error{Code: "rate_limited", Message: "B站请求正在冷却，请稍后重试。", RetryAfter: delay}
+		}
+		wait := c.requestLast.Add(c.requestInterval).Sub(now)
+		if wait <= 0 {
+			c.requestLast = now
+			c.requestMu.Unlock()
+			return nil
+		}
+		c.requestMu.Unlock()
+
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
 	}
 }
 

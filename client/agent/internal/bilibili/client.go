@@ -54,7 +54,7 @@ type Page struct {
 type Client struct {
 	requestMu       sync.Mutex
 	requestInterval time.Duration
-	requestNext     time.Time
+	requestLast     time.Time
 	requestCooldown time.Time
 	http            *http.Client
 	currentMu       sync.Mutex

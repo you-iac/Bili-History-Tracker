@@ -533,3 +533,155 @@ func TestBackgroundHistoryDoesNotBlockUploadsAndCancels(t *testing.T) {
 		t.Fatal(count.Load())
 	}
 }
+
+// seedUploadCapacity 用真实 SQLite 一次性生成有来源的候选，不请求平台。
+func seedUploadCapacity(t *testing.T, store *localstate.Store, count int) {
+	t.Helper()
+	now := time.Now()
+	uploadSQL(t, store, `WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<?)
+INSERT INTO discovered_videos SELECT printf('capacity-%06d', n), ?, '', '', NULL, ?, ? FROM seq`, count, now.Unix(), now.UnixMilli(), now.UnixMilli())
+	uploadSQL(t, store, "INSERT INTO creator_video_sources SELECT '2',video_id,'seed' FROM discovered_videos")
+}
+
+func uploadCacheCount(t *testing.T, store *localstate.Store, statement string, args ...any) int {
+	t.Helper()
+	var count int
+	if err := store.WithLibrary(func(db *sql.DB) error { return db.QueryRow(statement, args...).Scan(&count) }); err != nil {
+		t.Fatal(err)
+	}
+	return count
+}
+
+func startCapacityUpload(t *testing.T, store *localstate.Store, s *Service, rows []bilibili.Video) {
+	t.Helper()
+	setUploadConfig(t, store, func(c *BackgroundConfig) { c.NewUploads.MaxPagesPerRound = 1 })
+	s.SetUploadSource(&uploadStub{fetch: func(_ context.Context, uid string, page int) (bilibili.Page, error) {
+		if uid != "1" || page != 1 {
+			t.Fatalf("unexpected target: %s page %d", uid, page)
+		}
+		return bilibili.Page{Total: len(rows), Videos: rows}, nil
+	}})
+	// 选择任务只考虑仍关注的 UP。让填充缓存的来源保持关注但尚未到期。
+	if err := s.seedUploads(); err != nil {
+		t.Fatal(err)
+	}
+	uploadSQL(t, store, "UPDATE upload_checks SET checked=?,completed_days=7 WHERE creator_id='2'", time.Now().UnixMilli())
+	runUploads(t, s)
+}
+
+func TestUploadsCacheStartsExpiryAboveHighWater(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		initial, want int
+		expired       int
+	}{
+		{"exactly 80 percent", 79999, 80000, 1},
+		{"over 80 percent", 80000, 80000, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store, s := sqliteLibrary(t)
+			_, _ = s.Add("creator", "1")
+			_, _ = s.Add("creator", "2")
+			seedUploadCapacity(t, store, tc.initial)
+			uploadSQL(t, store, "UPDATE discovered_videos SET published=? WHERE video_id='capacity-000001'", time.Now().Add(-91*24*time.Hour).Unix())
+			uploadSQL(t, store, "UPDATE creator_video_sources SET creator_id='9' WHERE video_id='capacity-000002'")
+			startCapacityUpload(t, store, s, uploadRows(1))
+
+			if n := uploadCacheCount(t, store, "SELECT COUNT(*) FROM discovered_videos"); n != tc.want {
+				t.Fatalf("cache count %d, want %d", n, tc.want)
+			}
+			if n := uploadCacheCount(t, store, "SELECT COUNT(*) FROM discovered_videos WHERE video_id='capacity-000001'"); n != tc.expired {
+				t.Fatalf("expired rows %d, want %d", n, tc.expired)
+			}
+			if n := uploadCacheCount(t, store, "SELECT COUNT(*) FROM discovered_videos WHERE video_id='capacity-000002'"); n != 1 {
+				t.Fatal("unfollowed cache removed despite room for the page")
+			}
+		})
+	}
+}
+
+func TestUploadsFullCacheReclaimsOnlyNeededUnfollowedRows(t *testing.T) {
+	store, s := sqliteLibrary(t)
+	_, _ = s.Add("creator", "1")
+	_, _ = s.Add("creator", "2")
+	_, _ = s.Add("creator", "9")
+	seedUploadCapacity(t, store, 100000)
+	uploadSQL(t, store, "UPDATE discovered_videos SET published=? WHERE video_id='capacity-000001'", time.Now().Add(-91*24*time.Hour).Unix())
+	uploadSQL(t, store, "UPDATE discovered_videos SET published=? WHERE video_id='capacity-000002'", time.Now().Add(-2*24*time.Hour).Unix())
+	uploadSQL(t, store, "UPDATE creator_video_sources SET creator_id='9' WHERE video_id IN ('capacity-000002','capacity-000003')")
+	uploadSQL(t, store, "INSERT INTO creator_video_sources VALUES ('9','capacity-000004','shared')")
+	if err := s.Remove("creator", "9"); err != nil {
+		t.Fatal(err)
+	}
+	if n := uploadCacheCount(t, store, "SELECT COUNT(*) FROM discovered_videos"); n != 100000 {
+		t.Fatal("unfollow eagerly removed cached data")
+	}
+
+	rows := uploadRows(2)
+	startCapacityUpload(t, store, s, rows)
+
+	if n := uploadCacheCount(t, store, "SELECT COUNT(*) FROM discovered_videos"); n != 100000 {
+		t.Fatalf("cache count %d", n)
+	}
+	for _, id := range []string{rows[0].ID, rows[1].ID, "capacity-000003", "capacity-000004"} {
+		if n := uploadCacheCount(t, store, "SELECT COUNT(*) FROM discovered_videos WHERE video_id=?", id); n != 1 {
+			t.Errorf("missing new, warm, or shared video %s", id)
+		}
+	}
+	for _, id := range []string{"capacity-000001", "capacity-000002"} {
+		if n := uploadCacheCount(t, store, "SELECT COUNT(*) FROM creator_video_sources WHERE video_id=?", id); n != 0 {
+			t.Errorf("evicted video left source links: %s", id)
+		}
+	}
+	if n := uploadCacheCount(t, store, "SELECT checked FROM upload_checks WHERE creator_id='1'"); n == 0 {
+		t.Fatal("new page was not committed and marked complete")
+	}
+	if _, err := s.Add("creator", "9"); err != nil {
+		t.Fatal(err)
+	}
+	if page, err := s.NewUploads("", "9", 1, 20); err != nil || page.Total != 2 {
+		t.Fatalf("refollow did not recover remaining warm and shared videos: total %d, %v", page.Total, err)
+	}
+}
+
+func TestUploadsFullActiveCacheKeepsPageIncomplete(t *testing.T) {
+	store, s := sqliteLibrary(t)
+	_, _ = s.Add("creator", "1")
+	_, _ = s.Add("creator", "2")
+	seedUploadCapacity(t, store, 100000)
+	rows := uploadRows(1)
+	startCapacityUpload(t, store, s, rows)
+
+	if n := uploadCacheCount(t, store, "SELECT COUNT(*) FROM discovered_videos"); n != 100000 {
+		t.Fatalf("active cache changed: %d", n)
+	}
+	if n := uploadCacheCount(t, store, "SELECT COUNT(*) FROM discovered_videos WHERE video_id=?", rows[0].ID); n != 0 {
+		t.Fatal("overflowing page was committed")
+	}
+	if n := uploadCacheCount(t, store, "SELECT COUNT(*) FROM upload_checks WHERE creator_id='1' AND checked=0 AND failures=1 AND error<>''"); n != 1 {
+		t.Fatal("overflow should keep the page incomplete and register a failure")
+	}
+}
+
+func TestUploadsSkipsUnfollowedDueTargetWithoutDeletingCache(t *testing.T) {
+	store, s := sqliteLibrary(t)
+	_, _ = s.Add("creator", "9")
+	rows := uploadRows(1)
+	s.SetUploadSource(&uploadStub{fetch: func(context.Context, string, int) (bilibili.Page, error) {
+		return bilibili.Page{Total: 1, Videos: rows}, nil
+	}})
+	runUploads(t, s)
+	uploadSQL(t, store, "UPDATE upload_checks SET checked=0 WHERE creator_id='9'")
+	if err := s.Remove("creator", "9"); err != nil {
+		t.Fatal(err)
+	}
+	s.SetUploadSource(&uploadStub{fetch: func(context.Context, string, int) (bilibili.Page, error) {
+		t.Fatal("unfollowed target was queried")
+		return bilibili.Page{}, nil
+	}})
+	runUploads(t, s)
+
+	if n := uploadCacheCount(t, store, "SELECT COUNT(*) FROM discovered_videos WHERE video_id=?", rows[0].ID); n != 1 {
+		t.Fatal("unfollowed UP's cached video was eagerly deleted")
+	}
+}

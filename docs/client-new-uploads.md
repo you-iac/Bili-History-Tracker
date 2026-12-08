@@ -35,7 +35,9 @@ UP 资料复用关注库的 `displayFollow/followItem`，前端行复用 [cards.
 
 共用调度入口为 [RunBackground](../client/agent/internal/library/background.go)，历史和投稿各有一个执行槽，平台请求由 [共享节流](../client/agent/internal/bilibili/throttle.go) 控制。实际投稿分页通过 [scanner.UploadPage](../client/agent/internal/scanner/uploads.go)，不替换手动扫描任务；[RunUploadsRound](../client/agent/internal/library/uploads.go)把初次断点、最近尝试、成功页、完整检查、失败退避和公平顺序保存到同一个数据库。多页结束后再次核对首页，发现变动时保留部分结果并重新覆盖；平台分页不是原子快照，完整状态表示本次可见分页已覆盖目标窗口，不保证追回删除或变得不可见的投稿。
 
-[新投稿 SQL 读取](../client/agent/internal/library/uploads_catalog.go)按当前 UP 关注和视频关注过滤，SQL 计数与分页共用一个读取快照。最多保留 100000 个候选，最长 90 天；超过容量不继续宣称完成。取消 UP 关注后其独有候选立即从列表消失，旧在途响应按关注身份作废；再次关注时重新建立检查状态，可读取仍有效缓存。
+[新投稿 SQL 读取](../client/agent/internal/library/uploads_catalog.go)按当前 UP 关注和视频关注过滤，SQL 计数与分页共用一个读取快照。调度选中到期 UP 后，发请求前再次核对当前关注身份；旧身份的在途响应也不会写入。取消 UP 关注后其独有候选立即从列表消失，但不立即删除缓存；再次关注时重新建立检查状态，可复用仍有效的缓存。
+
+缓存以 100000 个视频为硬上限，而不是按来源数计。保存新页时，缓存超过 80%（80000 个）才批量清理发布日期超过 90 天的候选；可展示范围仍由配置窗口决定。若清理后仍放不下新页，只回收足够腾出空间、且没有任何当前关注 UP 作为来源的视频，从发布时间最早的开始。合作视频若仍有当前关注来源，不会因取关另一位 UP 被回收。缓存清理与新页同事务；仍超限则回滚该页并保留未完成状态。
 
 | 当前接口 | 行为 |
 | --- | --- |
