@@ -24,8 +24,9 @@ if(typeof document!=='undefined'&&document.querySelector('[data-detail-kind]')){
  const node=(tag,text,cls)=>{const el=document.createElement(tag);if(text!=null)el.textContent=text;if(cls)el.className=cls;return el;};
  const date=at=>at>0?new Date(at).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'}):'暂无记录';
  const active=new Map(),cache=new Map();let shownDays='30',points=[],versions=[],nextBefore=0,selected=0,selectedSnapshot=null,width=0;
+ let interrupted=[];
  async function run(part,work){
-  active.get(part)?.controller.abort();const token={controller:new AbortController()};active.set(part,token);
+  active.get(part)?.controller.abort();const token={controller:new AbortController(),restart:()=>run(part,work)};active.set(part,token);
   const valid=()=>active.get(part)===token,read=url=>readJSON(url,{signal:token.controller.signal});
   try{await work(read,valid);}catch(e){if(valid())message(part,e.message,true);}finally{if(valid()){active.delete(part);root.querySelectorAll(`[data-retry="${part}"]`).forEach(b=>b.disabled=false);if(part==='versions')$('older').disabled=false;if(part==='snapshot')$('compare').disabled=!selectedSnapshot||selected<=1;}}
  }
@@ -56,6 +57,15 @@ if(typeof document!=='undefined'&&document.querySelector('[data-detail-kind]')){
  root.querySelectorAll('[data-retry]').forEach(button=>button.addEventListener('click',()=>({saved,history:()=>history(),versions:()=>loadVersions()})[button.dataset.retry]()));
  $('days').addEventListener('change',()=>history());$('older').addEventListener('click',()=>loadVersions(nextBefore));$('compare').addEventListener('click',()=>snapshot(selected,true));$('raw').addEventListener('toggle',raw);
  if(typeof ResizeObserver!=='undefined')new ResizeObserver(()=>{const next=$('chart').clientWidth;if(next&&next!==width){width=next;draw();}}).observe($('chart'));
- window.addEventListener('pagehide',()=>{for(const token of active.values())token.controller.abort();active.clear();});
+ // BFCache 保留加载中的界面，只恢复离开时尚未完成的读取及其原参数。
+ window.addEventListener('pagehide',event=>{
+  const pending=[...active.values()];active.clear();
+  interrupted=event.persisted?pending.map(token=>token.restart):[];
+  for(const token of pending)token.controller.abort();
+ });
+ window.addEventListener('pageshow',event=>{
+  const pending=interrupted;interrupted=[];
+  if(event.persisted)for(const restart of pending)restart();
+ });
  saved();history();loadVersions();
 }
