@@ -32,3 +32,77 @@ test('同模块请求可识别当前参数并合并等待，取消仍能提前�
  const requests=createRequests(),token=requests.start('creators');token.wanted='rank=growth';assert.equal(requests.get('creators').wanted,'rank=growth');
  const result=withDeadline(()=>new Promise(()=>{}),token.controller,1000);requests.cancel('creators');await assert.rejects(result,/取消/);
 });
+test('点回已显示的榜单会提交导航并清除旧报错，不再请求',async()=>{
+ const {readFileSync}=require('node:fs');
+ const vm=require('node:vm');
+ const initial='https://bht.example/?updates_page=3';
+ const location={href:initial};
+ const state={};
+ const pushes=[];
+ const history={
+  replaceState(value){this.state=value;},
+  pushState(value,_,url){this.state=value;location.href=url.href;pushes.push(url.href);},
+ };
+ const nodes={
+  '[data-status-text]':{},
+  '[data-section-retry]':{hidden:true},
+  '[data-section-fallback]':{hidden:true},
+ };
+ const panel={
+  dataset:{publicSection:'creators'},
+  classList:{toggle(name,value){state[name]=value;}},
+  querySelector(selector){return nodes[selector];},
+  setAttribute(name,value){state[name]=value;},
+  removeAttribute(name){delete state[name];},
+ };
+ const detail={href:'https://bht.example/view/creator/1'};
+ const hiddenRank={name:'rank'};
+ const handlers={},requests=[];
+ const document={
+  getElementById:id=>id==='creators'?panel:null,
+  querySelectorAll:selector=>({
+   '[data-section-fallback]':[nodes['[data-section-fallback]']],
+   'a[data-public-detail]':[detail],
+   '#creators input[type=hidden]':[hiddenRank],
+  })[selector]||[],
+  addEventListener(type,fn){handlers[type]=fn;},
+ };
+ const fetch=(url,{signal})=>new Promise(resolve=>requests.push({url,signal,resolve}));
+ vm.runInNewContext(readFileSync(require.resolve('./assets/navigation.js'),'utf8'),{
+  window:{fetch,AbortController,addEventListener(){}},document,history,location,URL,fetch,
+  AbortController,setTimeout,clearTimeout,scrollX:0,scrollY:0,
+ });
+ function click(rank){
+  const link={href:'/?rank='+rank,dataset:{publicParam:'rank'},hasAttribute:()=>false};
+  handlers.click({target:{closest:selector=>selector==='a[data-public-param]'?link:null},button:0,preventDefault(){}});
+ }
+ const flush=()=>new Promise(resolve=>setImmediate(resolve));
+ click('growth');await flush();
+ assert.equal(requests.length,1);
+ assert.equal(requests[0].url.searchParams.get('rank'),'growth');
+ requests[0].resolve(new Response('failure',{status:503}));await flush();
+ assert.match(nodes['[data-status-text]'].textContent,/加载失败/);
+ assert.equal(nodes['[data-section-retry]'].hidden,false);
+ click('popular');await flush();
+ const url=new URL(location.href);
+ assert.equal(url.searchParams.has('rank'),false);
+ assert.equal(url.searchParams.get('updates_page'),'3');
+ assert.equal(pushes.length,2);
+ assert.equal(requests.length,1);
+ assert.equal(nodes['[data-status-text]'].textContent,'');
+ assert.equal(nodes['[data-section-retry]'].hidden,true);
+ assert.equal(nodes['[data-section-fallback]'].hidden,true);
+ assert.equal(state['section-failed'],false);
+ assert.equal(hiddenRank.value,'popular');
+ assert.equal(new URL(detail.href).searchParams.get('from'),'/?updates_page=3#creators');
+ // 正在加载时也应取消已经放弃的请求，迟到的失败不能污染现有榜单。
+ click('growth');await flush();
+ try{
+  assert.equal(requests.length,2);
+  click('popular');await flush();
+  assert.equal(requests.length,2);
+  assert.equal(requests[1].signal.aborted,true);
+  assert.equal(state['aria-busy'],undefined);
+ }finally{requests[1]?.resolve(new Response('late failure',{status:503}));await flush();}
+ assert.equal(nodes['[data-status-text]'].textContent,'');
+});

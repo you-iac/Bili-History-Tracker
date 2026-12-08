@@ -121,11 +121,16 @@
   }
   function load(scope, url, jump = false, force = false) {
     const wanted = stateKey(url, scope), pending = requests.get(scope);
-    if (!force && pending?.wanted === wanted) return pending.promise;
-    if (!force && !pending && mounted.get(scope) === wanted) {
-      if (jump) document.getElementById(scope).scrollIntoView({ behavior: "smooth", block: "start" });
+    if (!force && mounted.get(scope) === wanted) {
+      // 复用已挂载的列表，但放弃上一轮请求和它的反馈。
+      requests.cancel(scope);
+      const panel = document.getElementById(scope);
+      panel.removeAttribute("aria-busy");
+      feedback(panel, "");
+      if (jump) panel.scrollIntoView({ behavior: "smooth", block: "start" });
       return Promise.resolve();
     }
+    if (!force && pending?.wanted === wanted) return pending.promise;
     const token = requests.start(scope), panel = document.getElementById(scope);
     token.wanted = wanted;
     panel.setAttribute("aria-busy", "true"); feedback(panel, "正在加载…");
@@ -147,10 +152,6 @@
     return token.promise;
   }
   function navigate(scope, url, jump = false) {
-    if (!requests.get(scope) && mounted.get(scope) === stateKey(url, scope)) {
-      if (jump) document.getElementById(scope).scrollIntoView({ behavior: "smooth", block: "start" });
-      return Promise.resolve();
-    }
     historyGeneration++;
     restoringHistory = false;
     if (url.href !== location.href) {
