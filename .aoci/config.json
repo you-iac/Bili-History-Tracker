@@ -17,6 +17,7 @@
     "htmlcov"
   ],
   "exclude_root_dirs": [
+    ".dsh",
     "backup",
     "backups",
     "build",
