@@ -411,7 +411,7 @@ func TestUploadsSchemaOneUpgradeAndFailureRecovery(t *testing.T) {
 	if restarted.List("creator", "", 1).Total != 1 {
 		t.Fatal("old follows lost")
 	}
-	if err = store.WithLibrary(func(db *sql.DB) error { return db.QueryRow("PRAGMA user_version").Scan(&version) }); err != nil || version != 2 {
+	if err = store.WithLibrary(func(db *sql.DB) error { return db.QueryRow("PRAGMA user_version").Scan(&version) }); err != nil || version != 3 {
 		t.Fatal(version, err)
 	}
 }
@@ -683,5 +683,109 @@ func TestUploadsSkipsUnfollowedDueTargetWithoutDeletingCache(t *testing.T) {
 
 	if n := uploadCacheCount(t, store, "SELECT COUNT(*) FROM discovered_videos WHERE video_id=?", rows[0].ID); n != 1 {
 		t.Fatal("unfollowed UP's cached video was eagerly deleted")
+	}
+}
+
+func TestUploadsTotalChangeRestartsWithoutLosingOldSources(t *testing.T) {
+	for _, changeAt := range []string{"third page", "first-page confirmation"} {
+		t.Run(changeAt, func(t *testing.T) {
+			store, s := sqliteLibrary(t)
+			if _, err := s.Add("creator", "123"); err != nil {
+				t.Fatal(err)
+			}
+			rows := uploadRows(91)
+			// 上轮已缓存第 61 条；本轮读过第 2 页后，原第 40 条消失，首页不变。
+			uploadSQL(t, store, "INSERT INTO discovered_videos VALUES(?,?,?,?,?,?,?)", rows[60].ID, rows[60].PublishedAt, "old candidate", "", nil, 0, 0)
+			uploadSQL(t, store, "INSERT INTO creator_video_sources VALUES('123',?,'previous-scan')", rows[60].ID)
+			shorter := append(append([]bilibili.Video(nil), rows[:39]...), rows[40:]...)
+			setUploadConfig(t, store, func(c *BackgroundConfig) { c.NewUploads.MaxPagesPerRound = 1 })
+			var calls []int
+			fake := &uploadStub{fetch: func(_ context.Context, _ string, page int) (bilibili.Page, error) {
+				calls = append(calls, page)
+				current := rows
+				if len(calls) >= 5 || changeAt == "third page" && len(calls) >= 3 {
+					current = shorter
+				}
+				start := (page - 1) * bilibili.PageSize
+				return bilibili.Page{Total: len(current), Videos: current[start:min(start+bilibili.PageSize, len(current))]}, nil
+			}}
+			s.SetUploadSource(fake)
+			runUploads(t, s)
+			runUploads(t, s)
+			// 总数基线需跨 Service 重建继续生效。
+			restarted, err := New(store, remote.New(nil))
+			if err != nil {
+				t.Fatal(err)
+			}
+			s = restarted
+			s.SetUploadSource(fake)
+			runUploads(t, s)
+			if changeAt == "first-page confirmation" {
+				runUploads(t, s) // 原来有四页。
+				runUploads(t, s)
+			}
+			checks, _, err := s.UploadChecks(1, 20)
+			if err != nil || len(checks) != 1 || checks[0].Page != 1 || checks[0].Completed != 0 {
+				t.Fatalf("unstable scan was not restarted: %+v, %v", checks, err)
+			}
+			if n := uploadCacheCount(t, store, "SELECT COUNT(*) FROM creator_video_sources WHERE creator_id='123' AND video_id=?", rows[60].ID); n != 1 {
+				t.Fatal("unstable scan removed a previously cached source")
+			}
+			if n := uploadCacheCount(t, store, "SELECT COUNT(*) FROM creator_video_sources WHERE creator_id='123' AND video_id=?", rows[0].ID); n != 1 {
+				t.Fatal("unstable scan removed a page already collected")
+			}
+			runUploads(t, s)
+			if got := calls[len(calls)-1]; got != 1 {
+				t.Fatalf("next round requested page %d, want page 1", got)
+			}
+			runUploads(t, s) // 第 2 页包含之前被跳过的第 61 条。
+			runUploads(t, s) // 第 3 页。
+			runUploads(t, s) // 首页复核。
+			checks, _, err = s.UploadChecks(1, 20)
+			if err != nil || len(checks) != 1 || checks[0].Completed == 0 {
+				t.Fatalf("stable rescan did not complete: %+v, %v", checks, err)
+			}
+			if n := uploadCacheCount(t, store, "SELECT COUNT(*) FROM creator_video_sources WHERE creator_id='123' AND video_id=? AND scan_id<>'previous-scan'", rows[60].ID); n != 1 {
+				t.Fatal("stable rescan did not recover the skipped video")
+			}
+		})
+	}
+}
+
+func TestUploadsSchemaTwoUpgradeRestartsLegacyScanAndKeepsCache(t *testing.T) {
+	store, s := sqliteLibrary(t)
+	if _, err := s.Add("creator", "123"); err != nil {
+		t.Fatal(err)
+	}
+	setUploadConfig(t, store, func(c *BackgroundConfig) { c.NewUploads.MaxPagesPerRound = 1 })
+	rows := uploadRows(31)
+	s.SetUploadSource(&uploadStub{fetch: func(context.Context, string, int) (bilibili.Page, error) {
+		return bilibili.Page{Total: len(rows), Videos: rows[:30]}, nil
+	}})
+	runUploads(t, s)
+	uploadSQL(t, store, "ALTER TABLE upload_checks DROP COLUMN scan_total; PRAGMA user_version=2")
+	upgraded, err := New(store, remote.New(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if version := uploadCacheCount(t, store, "PRAGMA user_version"); version != 3 {
+		t.Fatalf("schema version %d, want 3", version)
+	}
+	checks, _, err := upgraded.UploadChecks(1, 20)
+	if err != nil || len(checks) != 1 || checks[0].Page != 1 || checks[0].Completed != 0 {
+		t.Fatalf("old checkpoint was not reset: %+v, %v", checks, err)
+	}
+	if n := uploadCacheCount(t, store, "SELECT COUNT(*) FROM creator_video_sources WHERE creator_id='123'"); n != 30 {
+		t.Fatalf("upgrade dropped cached sources: %d", n)
+	}
+	upgraded.SetUploadSource(&uploadStub{fetch: func(_ context.Context, _ string, page int) (bilibili.Page, error) {
+		if page != 1 {
+			t.Fatalf("requested legacy checkpoint page %d", page)
+		}
+		return bilibili.Page{Total: len(rows), Videos: rows[:30]}, nil
+	}})
+	runUploads(t, upgraded)
+	if n := uploadCacheCount(t, store, "SELECT scan_total FROM upload_checks WHERE creator_id='123'"); n != len(rows) {
+		t.Fatalf("missing fresh scan baseline: %d", n)
 	}
 }

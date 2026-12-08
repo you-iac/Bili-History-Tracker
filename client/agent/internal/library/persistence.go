@@ -240,7 +240,7 @@ func (s *Service) loadRecords() error {
 		if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 			return err
 		}
-		if version != 1 && version != 2 {
+		if version != 1 && version != 2 && version != 3 {
 			return fmt.Errorf("不支持的本地关注数据库版本 %d", version)
 		}
 		var data []byte

@@ -1,4 +1,4 @@
-// uploads_schema.go 扩展同一个本地库；schema 1 的升级为短事务，不改写已有关注和缓存。
+// uploads_schema.go 扩展同一个本地库；版本升级在同一事务内，不删除已有关注和缓存。
 // upload_checks.successes 统计成功页（含首页复核），完整检查单独由 checked 表达。
 package library
 
@@ -34,11 +34,18 @@ CREATE TABLE uploads_runtime (id INTEGER PRIMARY KEY CHECK(id=1), cooldown INTEG
 INSERT INTO uploads_runtime(id) VALUES(1);
 PRAGMA user_version=2;`
 
+// 旧断点没有首页总数，不能据其完成扫描；只重置未完成断点，保留已缓存的来源与历史覆盖。
+const uploadsTotalsSchema = `
+ALTER TABLE upload_checks ADD COLUMN scan_total INTEGER NOT NULL DEFAULT -1;
+UPDATE upload_checks SET page=1,scan_id='',cutoff=0,scan_days=0,head='',previous=''
+ WHERE scan_id<>'' OR page<>1;
+PRAGMA user_version=3;`
+
 func migrateUploads(db *sql.DB, version int) error {
-	if version == 2 {
+	if version == 3 {
 		return nil
 	}
-	if version != 1 {
+	if version != 1 && version != 2 {
 		return fmt.Errorf("不支持的本地关注数据库版本 %d", version)
 	}
 	tx, err := db.Begin()
@@ -46,7 +53,12 @@ func migrateUploads(db *sql.DB, version int) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err = tx.Exec(uploadsSchema); err != nil {
+	if version == 1 {
+		if _, err = tx.Exec(uploadsSchema); err != nil {
+			return err
+		}
+	}
+	if _, err = tx.Exec(uploadsTotalsSchema); err != nil {
 		return err
 	}
 	return tx.Commit()

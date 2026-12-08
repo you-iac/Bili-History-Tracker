@@ -33,7 +33,7 @@ UP 资料复用关注库的 `displayFollow/followItem`，前端行复用 [cards.
 
 这是当前支持的完整文件格式，必须保留全部字段；字段范围见 [正式 Schema](../client/agent/internal/library/background.schema.json)。网页“文件配置”显示实际路径，可读取认证接口 `GET /api/new-uploads/schema`。外部编辑在下一次后台唤醒及每个投稿页之前校验；非法、重复键或被删除的配置暂停新投稿，不覆盖用户文件，重启也不会重新生成已经使用后删除的文件。改回有效配置后继续。当前互动设置仍保存在原位置，尚未迁入这个文件，因此不要直接使用后文完整方案的草案替换当前配置。
 
-共用调度入口为 [RunBackground](../client/agent/internal/library/background.go)，历史和投稿各有一个执行槽，平台请求由 [共享节流](../client/agent/internal/bilibili/throttle.go) 控制。实际投稿分页通过 [scanner.UploadPage](../client/agent/internal/scanner/uploads.go)，不替换手动扫描任务；[RunUploadsRound](../client/agent/internal/library/uploads.go)把初次断点、最近尝试、成功页、完整检查、失败退避和公平顺序保存到同一个数据库。多页结束后再次核对首页，发现变动时保留部分结果并重新覆盖；平台分页不是原子快照，完整状态表示本次可见分页已覆盖目标窗口，不保证追回删除或变得不可见的投稿。
+共用调度入口为 [RunBackground](../client/agent/internal/library/background.go)，历史和投稿各有一个执行槽，平台请求由 [共享节流](../client/agent/internal/bilibili/throttle.go) 控制。实际投稿分页通过 [scanner.UploadPage](../client/agent/internal/scanner/uploads.go)，不替换手动扫描任务；[RunUploadsRound](../client/agent/internal/library/uploads.go)把初次断点、最近尝试、成功页、完整检查、失败退避和公平顺序保存到同一个数据库。每轮从首页记录平台返回的总数，随断点保存在 SQLite（schema 3）；后续页及最后的首页复核都要与之相符。同时复核首页指纹。发现总数或首页变化时保留已写入页和旧来源，从首页重查，不更新完整覆盖。升级自 schema 2 时只重置缺少总数的未完成断点，不清缓存。平台分页不是原子快照；总数和首页未变也不能排除后续页发生等量增删。
 
 [新投稿 SQL 读取](../client/agent/internal/library/uploads_catalog.go)按当前 UP 关注和视频关注过滤，SQL 计数与分页共用一个读取快照。调度选中到期 UP 后，发请求前再次核对当前关注身份；旧身份的在途响应也不会写入。取消 UP 关注后其独有候选立即从列表消失，但不立即删除缓存；再次关注时重新建立检查状态，可复用仍有效的缓存。
 

@@ -39,7 +39,7 @@ func (s *Service) RequestUploadsCheck() {
 
 type uploadJob struct {
 	uid, identity, scanID, head, previous string
-	page, days                            int
+	page, days, total                     int
 	cutoff                                int64
 }
 
@@ -66,12 +66,12 @@ FROM follows f WHERE f.kind='creator' AND NOT EXISTS (SELECT 1 FROM upload_check
 func (s *Service) nextUpload(c BackgroundConfig, now time.Time) (uploadJob, error) {
 	var j uploadJob
 	err := s.records.WithLibrary(func(db *sql.DB) error {
-		return db.QueryRow(`SELECT c.creator_id,c.identity,c.page,c.scan_id,c.cutoff,c.scan_days,c.head,c.previous
+		return db.QueryRow(`SELECT c.creator_id,c.identity,c.page,c.scan_id,c.cutoff,c.scan_days,c.head,c.previous,c.scan_total
 FROM upload_checks c JOIN follows f ON f.kind='creator' AND f.id=c.creator_id AND f.identity=c.identity
 WHERE c.next_attempt<=? AND (SELECT cooldown FROM uploads_runtime WHERE id=1)<=?
 AND (c.scan_id<>'' OR c.checked=0 OR c.checked<=? OR c.completed_days<?)
 ORDER BY c.turn,c.creator_id LIMIT 1`, now.UnixMilli(), now.UnixMilli(), now.Add(-time.Duration(c.NewUploads.CheckIntervalHours)*time.Hour).UnixMilli(), c.NewUploads.LookbackDays).
-			Scan(&j.uid, &j.identity, &j.page, &j.scanID, &j.cutoff, &j.days, &j.head, &j.previous)
+			Scan(&j.uid, &j.identity, &j.page, &j.scanID, &j.cutoff, &j.days, &j.head, &j.previous, &j.total)
 	})
 	return j, err
 }
@@ -134,7 +134,7 @@ func (s *Service) RunUploadsRound(ctx context.Context) error {
 			return err
 		}
 		if j.scanID == "" || j.days < c.NewUploads.LookbackDays {
-			j.scanID, j.page, j.days, j.cutoff, j.head, j.previous = rand.Text(), 1, c.NewUploads.LookbackDays, time.Now().Add(-time.Duration(c.NewUploads.LookbackDays)*24*time.Hour).Unix(), "", ""
+			j.scanID, j.page, j.days, j.cutoff, j.head, j.previous, j.total = rand.Text(), 1, c.NewUploads.LookbackDays, time.Now().Add(-time.Duration(c.NewUploads.LookbackDays)*24*time.Hour).Unix(), "", "", -1
 		}
 		active, err := s.beginUpload(j, time.Now())
 		if err != nil {
@@ -185,7 +185,7 @@ func (s *Service) RunUploadsRound(ctx context.Context) error {
 func (s *Service) beginUpload(j uploadJob, now time.Time) (bool, error) {
 	active := false
 	err := s.records.WithLibrary(func(db *sql.DB) error {
-		r, e := db.Exec(`UPDATE upload_checks SET attempted=?,scan_id=?,cutoff=?,scan_days=?,page=?,head=?,previous=?,turn=(SELECT MAX(turn)+1 FROM upload_checks) WHERE creator_id=? AND identity=? AND EXISTS(SELECT 1 FROM follows f WHERE f.kind='creator' AND f.id=creator_id AND f.identity=upload_checks.identity)`, now.UnixMilli(), j.scanID, j.cutoff, j.days, j.page, j.head, j.previous, j.uid, j.identity)
+		r, e := db.Exec(`UPDATE upload_checks SET attempted=?,scan_id=?,cutoff=?,scan_days=?,page=?,head=?,previous=?,scan_total=?,turn=(SELECT MAX(turn)+1 FROM upload_checks) WHERE creator_id=? AND identity=? AND EXISTS(SELECT 1 FROM follows f WHERE f.kind='creator' AND f.id=creator_id AND f.identity=upload_checks.identity)`, now.UnixMilli(), j.scanID, j.cutoff, j.days, j.page, j.head, j.previous, j.total, j.uid, j.identity)
 		if e != nil {
 			return e
 		}
@@ -267,13 +267,10 @@ func (s *Service) UploadsCredentialsChanged() error {
 
 func (s *Service) saveUploadPage(j uploadJob, result bilibili.Page, now time.Time) error {
 	invalid := &bilibili.Error{Code: "invalid_response", Message: "投稿分页为空、重复或无效，保留已有结果等待重试。"}
-	if result.Total < 0 || len(result.Videos) > bilibili.PageSize || len(result.Videos) == 0 && result.Total > 0 && j.page != 0 && j.page <= ((result.Total+bilibili.PageSize-1)/bilibili.PageSize) {
+	if result.Total < 0 || len(result.Videos) > bilibili.PageSize {
 		return invalid
 	}
 	fingerprint := pageFingerprint(result.Videos)
-	if j.page > 1 && fingerprint == j.previous {
-		return invalid
-	}
 	for _, v := range result.Videos {
 		if id, e := Normalize("video", v.ID); e != nil || id != v.ID || v.PublishedAt < 0 {
 			return invalid
@@ -292,19 +289,23 @@ func (s *Service) saveUploadPage(j uploadJob, result bilibili.Page, now time.Tim
 		if exists == 0 {
 			return nil
 		}
-		complete := false
-		if j.page == 0 {
-			if fingerprint != j.head {
-				_, err = tx.Exec(`UPDATE upload_checks SET page=1,scan_id='',attempted=?,succeeded=?,turn=(SELECT MAX(turn)+1 FROM upload_checks),error='投稿列表变化，等待从首页重新检查' WHERE creator_id=? AND identity=?`, now.UnixMilli(), now.UnixMilli(), j.uid, j.identity)
-				if err != nil {
-					return err
-				}
-				return tx.Commit()
+		// 总数变化会导致后续页的偏移；保留旧来源和已写入页，只重置进度。
+		totalChanged := j.page != 1 && (j.total < 0 || result.Total != j.total)
+		if totalChanged || j.page == 0 && fingerprint != j.head {
+			_, err = tx.Exec(`UPDATE upload_checks SET page=1,scan_id='',scan_total=-1,attempted=?,succeeded=?,turn=(SELECT MAX(turn)+1 FROM upload_checks),error='投稿列表变化，等待从首页重新检查' WHERE creator_id=? AND identity=?`, now.UnixMilli(), now.UnixMilli(), j.uid, j.identity)
+			if err != nil {
+				return err
 			}
-			complete = true
-		} else {
+			return tx.Commit()
+		}
+		if j.page > 1 && fingerprint == j.previous ||
+			len(result.Videos) == 0 && result.Total > 0 && j.page != 0 && j.page <= (result.Total+bilibili.PageSize-1)/bilibili.PageSize {
+			return invalid
+		}
+		complete := j.page == 0
+		if !complete {
 			if j.page == 1 {
-				j.head = fingerprint
+				j.head, j.total = fingerprint, result.Total
 			}
 			allOld := len(result.Videos) > 0
 			for _, v := range result.Videos {
@@ -337,9 +338,9 @@ func (s *Service) saveUploadPage(j uploadJob, result bilibili.Page, now time.Tim
 			if _, err = tx.Exec("DELETE FROM creator_video_sources WHERE creator_id=? AND scan_id<>?", j.uid, j.scanID); err != nil {
 				return err
 			}
-			_, err = tx.Exec(`UPDATE upload_checks SET checked=?,completed_days=?,attempted=?,succeeded=?,page=1,scan_id='',failures=0,next_attempt=0,error='',successes=successes+1,turn=(SELECT MAX(turn)+1 FROM upload_checks) WHERE creator_id=? AND identity=?`, now.UnixMilli(), j.days, now.UnixMilli(), now.UnixMilli(), j.uid, j.identity)
+			_, err = tx.Exec(`UPDATE upload_checks SET checked=?,completed_days=?,attempted=?,succeeded=?,page=1,scan_id='',scan_total=-1,failures=0,next_attempt=0,error='',successes=successes+1,turn=(SELECT MAX(turn)+1 FROM upload_checks) WHERE creator_id=? AND identity=?`, now.UnixMilli(), j.days, now.UnixMilli(), now.UnixMilli(), j.uid, j.identity)
 		} else {
-			_, err = tx.Exec(`UPDATE upload_checks SET attempted=?,succeeded=?,page=?,scan_id=?,cutoff=?,scan_days=?,head=?,previous=?,failures=0,next_attempt=0,error='',successes=successes+1,turn=(SELECT MAX(turn)+1 FROM upload_checks) WHERE creator_id=? AND identity=?`, now.UnixMilli(), now.UnixMilli(), j.page+1, j.scanID, j.cutoff, j.days, j.head, fingerprint, j.uid, j.identity)
+			_, err = tx.Exec(`UPDATE upload_checks SET attempted=?,succeeded=?,page=?,scan_id=?,cutoff=?,scan_days=?,head=?,previous=?,scan_total=?,failures=0,next_attempt=0,error='',successes=successes+1,turn=(SELECT MAX(turn)+1 FROM upload_checks) WHERE creator_id=? AND identity=?`, now.UnixMilli(), now.UnixMilli(), j.page+1, j.scanID, j.cutoff, j.days, j.head, fingerprint, j.total, j.uid, j.identity)
 		}
 		if err != nil {
 			return err
