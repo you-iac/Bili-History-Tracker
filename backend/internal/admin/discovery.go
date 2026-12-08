@@ -117,6 +117,9 @@ func (s *Server) ingestVideos(w http.ResponseWriter, r *http.Request) {
 		discoveryError(w, discovery.ErrInput)
 		return
 	}
+	if request.IntervalSeconds == 0 && s.tracker != nil {
+		request.IntervalSeconds = int64(s.tracker.TargetInterval().Seconds())
+	}
 	job, err := s.discovery.Start(request.ImportRequest)
 	if err != nil {
 		discoveryError(w, err)

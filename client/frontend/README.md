@@ -10,7 +10,7 @@
 - [history.js](history.js)：本地观看历史、会话就绪后的自动同步、视频/UP 主详情入口、未关注筛选和显式关注，卡片大小与库共用偏好及 30/20/12 项分页；状态并发测试见 [history.test.mjs](history.test.mjs)，行为与边界见 [目录说明](../../docs/client-catalog.md#观看历史)。
 - [library.js](library.js)：总览、公开库搜索、自动关注、设置与分页总览；详情使用独立路由；文本使用 `textContent`，所有远程请求经 Agent。
 - [cards.js](cards.js)、[catalog.css](catalog.css)：响应式卡片与三档内容密度。
-- [creator-videos.js](creator-videos.js)：详情内已关注/未关注投稿，搜索、排序、扫描与关注操作。
+- [creator-videos.js](creator-videos.js)：详情内已关注/未关注投稿，搜索、排序、扫描与关注操作；关注本页采用最多10项的串行批量确认，失败保留在卡片，见 [设计](../../docs/client-batch-follow.md)。
 - [detail.js](detail.js)、[detail-sources.mjs](detail-sources.mjs)、[trend.mjs](trend.mjs)：作者平台资料与服务器历史独立展示、缓存先展示、UTC采样、版本/比较按需；独立视频详情保留兼容路径，见 [来源设计](../../docs/client-detail-data-sources.md)、[读取测试](detail-sources.test.mjs) 及 [趋势测试](trend.test.mjs)。
 - [images.js](images.js)：可见图片懒加载、白名单URL及失败占位，见 [启动与图片](../../docs/client-launch-media.md) 与 [地址测试](images.test.mjs)。
 - [view.mjs](view.mjs)：状态、进度与北京时间显示，未知总量不伪造完成；[view.test.mjs](view.test.mjs) 覆盖关键边界。

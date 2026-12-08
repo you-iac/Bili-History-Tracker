@@ -174,3 +174,23 @@
   align-items: center;
   gap: 6px;
 }
+/* 新投稿沿用历史卡片，长配置路径在移动端换行。 */
+.uploads-config {margin: 12px 0 20px; overflow-wrap: anywhere;}
+.uploads-config code {white-space: normal;}
+/* 新投稿按 UP 一行展开，行资料和图片样式同时用于视频明细。 */
+.uploads-groups{display:flex;flex-direction:column;gap:14px}
+.uploads-group{background:#fff;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.uploads-group-header{display:flex;align-items:center;gap:18px;padding:18px 20px;cursor:pointer}
+.uploads-group-header:hover{background:#f9fbff}.uploads-group-header>.entity-row{flex:1}
+.entity-row{display:flex;align-items:center;gap:16px;min-width:0}
+.entity-row-cover{display:block;flex:none}.entity-row-info{min-width:0;flex:1}
+.entity-row .entity-title{font-size:14px;line-height:1.6}.entity-row-meta,.uploads-latest{font-size:11px;color:#7c90ac;line-height:1.7;margin:4px 0 0;overflow-wrap:anywhere}
+.entity-row-actions{flex:none;display:flex;align-items:center}.entity-row-actions .button{min-height:32px;padding:7px 13px}
+.entity-row.video-row .entity-avatar{width:124px;height:auto;aspect-ratio:16/9;border-radius:8px;font-size:28px}
+.uploads-toggle{flex:none;min-height:38px;border:1px solid #dce6fa;border-radius:8px;background:#f1f5ff;color:#3d6cda;padding:8px 12px;font:inherit;font-size:12px;cursor:pointer}
+.uploads-toggle:hover{background:#e9f0ff}.uploads-toggle:focus-visible{outline:2px solid #6d91ec;outline-offset:3px}
+.uploads-group-panel{border-top:1px solid var(--line);padding:0 20px 12px 50px;background:#fbfcff}
+.uploads-video-rows>.entity-row{padding:15px 0;border-bottom:1px solid #e9eef7}.uploads-video-rows>.entity-row:last-child{border-bottom:0}
+.uploads-child-note,.uploads-empty{color:#7c90ac;font-size:12px;line-height:1.8;padding:12px 0;margin:0}.uploads-child-note:empty,.uploads-group-panel>.follow-error:empty{display:none}
+.uploads-child-footer{display:flex;align-items:center;justify-content:flex-end;gap:8px;padding-top:10px;border-top:1px solid var(--line);font-size:11px;color:#7c90ac}.uploads-child-footer>span{margin-right:auto}
+@media(max-width:700px){.uploads-group-header{padding:14px 12px;gap:8px}.uploads-group-header .entity-avatar{width:44px;height:44px;font-size:20px}.entity-row{gap:10px}.uploads-toggle{padding:7px 9px;font-size:11px}.uploads-group-panel{padding:0 12px 10px 22px}.entity-row.video-row{align-items:flex-start;flex-wrap:wrap}.entity-row.video-row .entity-avatar{width:104px}.entity-row.video-row .entity-row-info{flex-basis:calc(100% - 114px)}.entity-row.video-row .entity-row-actions{margin-left:114px}.entity-row-meta,.uploads-latest{font-size:10px}.uploads-child-footer .button{padding:6px 9px}}

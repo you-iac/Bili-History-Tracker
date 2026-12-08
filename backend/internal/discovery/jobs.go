@@ -59,7 +59,7 @@ func (s *Service) Start(request ImportRequest) (Progress, error) {
 	if request.IntervalSeconds == 0 {
 		request.IntervalSeconds = 10800
 	}
-	if request.IntervalSeconds < 360 || request.IntervalSeconds > 2592000 {
+	if request.IntervalSeconds < 60 || request.IntervalSeconds > 2592000 {
 		return Progress{}, ErrInput
 	}
 	if request.All {

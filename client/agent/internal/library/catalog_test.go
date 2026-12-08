@@ -11,6 +11,15 @@ import (
 	"bili-history-tracker/client/agent/internal/remote"
 )
 
+func TestMixedCatalogViewsCompareEachItemsOwnMetric(t *testing.T) {
+	followers, views, plays := int64(100), int64(10), int64(20)
+	creator := remote.Item{Kind: "creator", Metric: &followers, VideoViews: &views}
+	video := remote.Item{Kind: "video", Metric: &plays}
+	if compareItems(creator, video, "views") <= 0 || compareItems(video, creator, "views") >= 0 {
+		t.Fatal("mixed views order used follower count or the other target's metric")
+	}
+}
+
 func TestCatalogLinkSearchAndGlobalSort(t *testing.T) {
 	s, _ := New(&failingStore{}, remote.New(nil))
 	for n := 1; n <= 25; n++ {
@@ -50,6 +59,9 @@ func TestCatalogLinkSearchAndGlobalSort(t *testing.T) {
 
 func TestDiscoveryContextSurvivesRestart(t *testing.T) {
 	store, err := localstate.New(t.TempDir())
+	if store != nil {
+		t.Cleanup(func() { _ = store.Close() })
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -8,11 +8,11 @@ import (
 	"testing"
 )
 
-func TestPublicRoutesExcludeManagementAndHTML(t *testing.T) {
+func TestPublicJSONRoutesExcludeManagement(t *testing.T) {
 	s, store, q := dashboardServer(t)
 	seedDashboard(t, store)
 	h := s.Handler()
-	for _, path := range []string{"/", "/creators", "/videos", "/detail/creator/12345", "/api/metrics/creator/12345?days=7"} {
+	for _, path := range []string{"/api/overview", "/creators", "/videos", "/detail/creator/12345", "/api/metrics/creator/12345?days=7"} {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
 		if w.Code != 200 || !json.Valid(w.Body.Bytes()) {

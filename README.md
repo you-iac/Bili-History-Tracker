@@ -4,6 +4,8 @@
 8182 端口提供观察台，可添加 UP 主或视频作为跟踪目标、设置查询间隔（默认 3 小时）、查看查询日志与入库详情。
 作者视频列表融合本地记录与平台发现，排除已关注项并分页展示；默认不添加，支持逐项选择和跨页一键添加全部。
 
+8181 根路径提供独立的公开只读总览，可浏览已记录 UP 主、累计记录、近期版本变化和视频访问异常，无跟踪管理入口。页面复用 storage 查询，不调用上游或写库；客户端原 API 继续保留。页面口径和 JSON 兼容见 [公开总览](docs/public-overview.md)。
+
 需要 Go 1.26 或更高版本。
 
 ```powershell
@@ -67,11 +69,11 @@ go run ./agent/cmd/agent
 当前表保存列表与调度需要的字段和版本指针，版本表保存适配器准备的业务快照：B站视频只过滤顶层 `ugc_season` 合集详情，保留当前视频的所有分 P 和其他字段；作者资料保留完整上游 `data`。过滤规则版本只在适配器代码中管理，不入库。内容指纹只覆盖标题、简介、封面、分P 等稳定字段，
 播放量和粉丝数变化不会制造新版本。设计、迁移与读取路径见 [数据库设计](docs/database.md)。
 
-数据库打开时自动迁移到 schema 4：0003 删除快照过滤版本列，0004 为每个关注目标保存最近采集状态和失败恢复信息，供观察台展示，并用已有成功观测回填旧目标。已有 payload 不自动裁剪，内容未变时仍读取旧快照；首次保存或内容变化后才写入裁剪后的新快照。
+数据库打开时自动迁移到 schema 5：0003 删除快照过滤版本列，0004 保存关注目标的采集状态，0005 接入视频评论数（当前值与日采样），并增加半小时采集统计（含成功目标耗时）与视频积压摘要。配额控制参数采用程序默认值，仅在进程内修改，重启恢复默认，不另增表或数据库版本。后台「采集记录」可调整自动/手动配额、决策间隔及新目标默认周期，详见[采集配额控制](docs/scheduler-control.md)。已有 payload 不自动裁剪，内容未变时仍读取旧快照；首次保存或内容变化后才写入裁剪后的新快照。
 
 ## 查询 API
 
-8181也提供公共库、详情、指标、精确状态和跟踪申请；统一限流，超限返回429。单目标提交已有同步应答，批量只处理前N项并逐项报告，不自动处理尾部。完整协议见[公共接口](docs/public-api.md)。以下实时平台查询继续保留。
+8181默认首页为公开 HTML；程序可使用 `/api/overview`，旧根入口声明 `Accept: application/json` 时继续返回原 JSON。公共库、详情、指标、精确状态和跟踪申请继续保留；动态页面与 API 统一限流，超限返回 HTTP200 和 `ok:false/code:RATE_LIMITED`。单目标同步应答，批量只处理前N项，不自动处理尾部。完整协议见[公共接口](docs/public-api.md)。以下实时平台查询继续保留。
 
 ```powershell
 curl.exe http://127.0.0.1:8181/healthz
@@ -91,7 +93,7 @@ B站网页端点（`/x/web-interface/view`、`/x/web-interface/card`、合集接
 cd backend
 go test ./...
 go vet ./...
-node --test internal/admin/chart_test.cjs internal/admin/discovery_test.cjs
+node --test internal/admin/chart_test.cjs internal/admin/discovery_test.cjs internal/publicview/chart_test.cjs internal/publicview/navigation_test.cjs internal/publicview/detail_test.mjs
 go build -o bin/server.exe ./cmd/server
 ```
 

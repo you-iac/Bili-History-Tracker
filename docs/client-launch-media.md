@@ -14,7 +14,9 @@ go run ./agent/cmd/agent -open-browser=false
 
 自动化测试、无图形环境和远程终端也使用此参数。Agent仍只允许回环监听；每次启动生成的连接密钥、HttpOnly会话、Host/Origin、写操作CSRF检查继续保留。自动打开改变使用方式，不开放匿名本地API；密钥保留在URL片段中，不进入服务器请求路径，也不发送给远程8182或图片CDN。
 
-入口见 [main.go](../client/agent/cmd/agent/main.go)、[startup.go](../client/agent/cmd/agent/startup.go)、[Windows打开器](../client/agent/cmd/agent/browser_windows.go) 和 [其他系统打开器](../client/agent/cmd/agent/browser_other.go)。Windows使用系统 `ShellExecuteW` 的默认URL处理及COM初始化，返回值处理参考 [微软文档](https://learn.microsoft.com/en-us/windows/win32/api/shellapi/nf-shellapi-shellexecutew)。
+入口见 [main.go](../client/agent/cmd/agent/main.go)、[startup.go](../client/agent/cmd/agent/startup.go)、[Windows打开器](../client/agent/internal/browser/browser_windows.go) 和 [其他系统打开器](../client/agent/internal/browser/browser_other.go)。Windows使用系统 `ShellExecuteW` 的默认URL处理及COM初始化，返回值处理参考 [微软文档](https://learn.microsoft.com/en-us/windows/win32/api/shellapi/nf-shellapi-shellexecutew)。
+
+Windows 新增 [托盘发行入口](client-windows-tray.md)，与控制台复用 [共享应用层](../client/agent/internal/app/runtime.go)。发行 exe 无控制台，启动和再次运行都由现有实例打开认证网页，关闭网页后继续后台工作；用户目录、日志、单实例和退出收尾见对应技术说明。普通控制台的手动链接回退仍保留。
 
 ## 图片数据链路
 
@@ -44,7 +46,7 @@ browser -- HTTPS image URL --> Bilibili image CDN
 
 ## 缓存与边界
 
-- 地址缓存存于工作目录 `library.json` 的 `images`，随目录迁移，最多2000项，按解析时间淘汰旧项；按目标/版本区分，更换服务器清空并拒绝旧请求的结果。缓存保存失败时仍可展示本次已取得的URL，原内存/文件状态不替换。
+- 地址缓存存于工作目录 `library.db` 的 `caches` 表（`images` 空间），随目录迁移，最多2000项，按解析时间淘汰旧项；按目标/版本区分，更换服务器清空并拒绝旧请求的结果。缓存保存失败时仍可展示本次已取得的URL，原内存/文件状态不替换。
 - 明确版本复用已解析结果直到淘汰；`seq=0`最多缓存15分钟，新版本使用新缓存键。快照没有图片时保留占位，不使用作者头像冒充视频封面。
 - 浏览器按可见区域懒加载，最多4个图片元数据请求；Agent也最多并行4个远程图片解析，相同目标/版本请求合并。临时元数据错误在Agent退避1分钟，浏览器短暂退避；图片本身加载失败在当前页面暂缓重试1分钟并保留占位。
 - 仅允许 `hdslb.com`、`biliimg.com`及其子域名，地址统一HTTPS，拒绝凭据、端口及其他协议。CSP只增加这些图片来源，脚本、API连接仍限同源。图片请求设置 `no-referrer`，不转发Agent会话或平台Cookie。

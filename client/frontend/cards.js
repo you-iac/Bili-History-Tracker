@@ -1,9 +1,27 @@
-// cards.js 共用 UP、视频和投稿卡片；密度决定信息层级，管理只改变本地关注。见 docs/client-catalog.md。
+// cards.js 共用 UP、视频卡片及横排资料；密度决定层级，管理只改变本地关注。
+// 卡片见 docs/client-catalog.md，新投稿分组行见 docs/client-new-uploads.md。
 import {compactNumber,signedNumber,detailHref,publishedAt} from './view.mjs';
 
 const statusNames={ok:'观测正常',running:'正在采集',pending:'等待采集',recovered:'已恢复',stale:'数据较旧',paused:'已暂停',unavailable:'暂不可用',not_recorded:'尚未记录'};
 export function cardStatus(item) {return item?statusNames[item.status]||(item.metadata_source?'当前资料已获取':item.tracking?'服务器跟踪中':'未在公共跟踪'):'待获取资料';}
-export function renderCards({container,data,kind,publicMode,button,images,onAdd,onRefresh,onRetry,onRemove,onScan,resolveImages=true}) {
+// 行列表和库卡片共用图片占位、缓存与可见区域解析，缺失封面也有统一回退。
+export function createEntityMedia({kind,id,name='',cover='',seq=0,images,resolveImages=true}) {
+  const creator=kind==='creator',media=document.createElement('span');
+  media.className='entity-avatar'+(creator?'':' video-placeholder');media.textContent=creator?(name||id).slice(0,1):'▷';
+  images.show(media,{kind,id,seq:seq||0,url:cover||'',resolve:resolveImages});return media;
+}
+// renderEntityRow 是 UP 分组和视频明细的横排行；资料格式和图片行为与库卡片保持一致。
+export function renderEntityRow({item,kind,images,actions=[]}) {
+  const node=(tag,text,cls)=>{const el=document.createElement(tag);if(text!=null)el.textContent=text;if(cls)el.className=cls;return el;};
+  const row=node('div',null,`entity-row ${kind}-row`),href=detailHref(kind,item.id),media=node('a',null,'entity-row-cover');media.href=href;media.setAttribute('aria-label',item.name||item.id);
+  media.append(createEntityMedia({kind,id:item.id,name:item.name,cover:item.cover,seq:item.seq,images}));
+  const info=node('div',null,'entity-row-info'),title=node('a',item.name||item.id,'entity-title');title.href=href;title.title=item.name||item.id;
+  const meta=kind==='creator'?`UID ${item.id}${Number.isFinite(item.metric)?` · ${compactNumber(item.metric)} 粉丝`:''}`:`${publishedAt(item.published_at)} · 播放 ${compactNumber(item.metric)} · ${item.id}`;
+  info.append(title,node('p',meta,'entity-row-meta'));row.append(media,info);
+  if(actions.length){const controls=node('div',null,'entity-row-actions');controls.append(...actions);row.append(controls);}
+  return row;
+}
+export function renderCards({container,data,kind,publicMode,button,images,onAdd,onRefresh,onRetry,onRemove,onScan,resolveImages=true,followErrors}) {
   const node=(tag,text,className)=>{const el=document.createElement(tag);if(text!=null)el.textContent=text;if(className)el.className=className;return el;};
   const fragment=document.createDocumentFragment();
   for(const follow of data.items) {
@@ -11,8 +29,7 @@ export function renderCards({container,data,kind,publicMode,button,images,onAdd,
     const external=kind==='video'&&item?.recorded===false;
     const href=external?'https://www.bilibili.com/video/'+follow.id:detailHref(kind,follow.id,publicMode?'public':'');
     const card=node('article',null,'entity-card '+kind+'-card'),top=node('div',null,'entity-top'+(creator?'':' video-top'));
-    const avatar=node('span',creator?(item?.name||follow.id).slice(0,1):'▷','entity-avatar'+(creator?'':' video-placeholder'));
-    images.show(avatar,{kind,id:follow.id,seq:item?.seq||0,url:item?.cover||'',resolve:resolveImages});top.append(avatar);
+    const avatar=createEntityMedia({kind,id:follow.id,name:item?.name,seq:item?.seq,cover:item?.cover,images,resolveImages});top.append(avatar);
     const title=node('a',item?.name||follow.id,'entity-title');title.href=href;
     if(external){title.target='_blank';title.rel='noopener noreferrer';}
     const identity=node('p',(creator?'UID ':'')+follow.id+(item?.owner_name?' · '+item.owner_name:''),'entity-id');
@@ -43,6 +60,7 @@ export function renderCards({container,data,kind,publicMode,button,images,onAdd,
     card.append(top,title,identity,basic,stats,extra);
     if(!publicMode&&follow.current?.available){const current=follow.current;card.append(node('small',`${current.source==='platform'?'平台资料':'服务器最后记录'} · ${current.item.observed_at?new Date(current.item.observed_at).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'}):'观测时间未知'}`,'muted'));}
     if(!publicMode&&follow.last_error)card.append(node('p',follow.last_error,'follow-error'));
+    if(!followed&&followErrors?.has(follow.id))card.append(node('p',followErrors.get(follow.id),'follow-error'));
     card.append(actions);
     card.addEventListener('click',event=>{if(!event.target.closest('a,button,summary,details,input,select')&&!getSelection()?.toString())title.click();});
     fragment.append(card);

@@ -14,6 +14,7 @@ import (
 
 func (s *Server) libraryRoutes() {
 	s.detailSourceRoutes()
+	s.mux.HandleFunc("POST /api/follows/batch", s.followBatch)
 	s.mux.HandleFunc("POST /api/follows/refresh", func(w http.ResponseWriter, r *http.Request) {
 		count, err := s.library.SyncSummaries(r.Context(), r.URL.Query().Get("kind"), r.URL.Query()["id"]...)
 		if err != nil {
@@ -78,7 +79,14 @@ func (s *Server) libraryRoutes() {
 		writeJSON(w, 200, map[string]bool{"ok": true})
 	})
 	s.mux.HandleFunc("GET /api/follows", s.follows)
-	s.mux.HandleFunc("GET /api/overview", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, s.library.Dashboard()) })
+	s.mux.HandleFunc("GET /api/overview", func(w http.ResponseWriter, r *http.Request) {
+		data := s.library.Dashboard()
+		if data.Error != "" {
+			apiError(w, 500, "storage_error", data.Error)
+			return
+		}
+		writeJSON(w, 200, data)
+	})
 	s.mux.HandleFunc("POST /api/overview/refresh", func(w http.ResponseWriter, r *http.Request) {
 		data, err := s.library.RefreshOverview(r.Context())
 		if err != nil {
@@ -184,7 +192,12 @@ func (s *Server) follows(w http.ResponseWriter, r *http.Request) {
 		apiError(w, 400, "invalid_input", "关注类型、页码或每页数量无效。")
 		return
 	}
-	writeJSON(w, 200, s.library.ListCatalog(kind, q, page, limit, r.URL.Query().Get("pending") == "1", order, owner))
+	data := s.library.ListCatalog(kind, q, page, limit, r.URL.Query().Get("pending") == "1", order, owner)
+	if data.Error != "" {
+		apiError(w, 500, "storage_error", data.Error)
+		return
+	}
+	writeJSON(w, 200, data)
 }
 
 // creatorVideos 只组合已有扫描结果和本地关注；获取/停止仍由显式扫描操作触发。
@@ -206,9 +219,19 @@ func (s *Server) creatorVideos(w http.ResponseWriter, r *http.Request) {
 	}
 	var data any
 	if scope == "followed" {
-		data = s.library.ListCatalog("video", q, page, limit, false, order, id, result.Videos)
+		catalog := s.library.ListCatalog("video", q, page, limit, false, order, id, result.Videos)
+		if catalog.Error != "" {
+			apiError(w, 500, "storage_error", catalog.Error)
+			return
+		}
+		data = catalog
 	} else {
-		data = s.library.ScanCatalog(result.Videos, id, q, order, page, limit)
+		catalog := s.library.ScanCatalog(result.Videos, id, q, order, page, limit)
+		if catalog.Error != "" {
+			apiError(w, 500, "storage_error", catalog.Error)
+			return
+		}
+		data = catalog
 	}
 	writeJSON(w, 200, map[string]any{"catalog": data, "job": result.Job, "configured": s.service.Config().Configured, "busy_elsewhere": elsewhere})
 }

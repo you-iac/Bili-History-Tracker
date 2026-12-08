@@ -18,6 +18,9 @@ import (
 
 func TestImagesCacheByVersionAndPersist(t *testing.T) {
 	store, _ := localstate.New(t.TempDir())
+	if store != nil {
+		t.Cleanup(func() { _ = store.Close() })
+	}
 	var calls atomic.Int64
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
@@ -53,6 +56,9 @@ func TestImagesCacheByVersionAndPersist(t *testing.T) {
 
 func TestImagesSingleFlightFailureAndServerSwitch(t *testing.T) {
 	store, _ := localstate.New(t.TempDir())
+	if store != nil {
+		t.Cleanup(func() { _ = store.Close() })
+	}
 	var calls atomic.Int64
 	var blocked atomic.Bool
 	started, release := make(chan struct{}, 1), make(chan struct{})

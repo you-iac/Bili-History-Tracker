@@ -119,6 +119,9 @@ func TestFailuresBecomeManualAndPersistAcrossRestart(t *testing.T) {
 	}))
 	defer server.Close()
 	store, _ := localstate.New(t.TempDir())
+	if store != nil {
+		t.Cleanup(func() { _ = store.Close() })
+	}
 	s, _ := New(store, remote.New(nil))
 	_ = s.Configure(server.URL)
 	_, _ = s.Add("creator", "123")
@@ -236,6 +239,9 @@ func TestBackgroundRechecksPreviouslyConfirmedFollowAfterRestart(t *testing.T) {
 	}))
 	defer server.Close()
 	store, _ := localstate.New(t.TempDir())
+	if store != nil {
+		t.Cleanup(func() { _ = store.Close() })
+	}
 	oldTime := time.Now().Add(-time.Hour)
 	if err := store.SaveLibrary(state{Version: 1, ServerURL: server.URL, Follows: []Follow{{Kind: "creator", ID: "123", AddedAt: oldTime, CheckedAt: &oldTime, Status: &remote.Status{Kind: "creator", ID: "123", Tracking: true}, ServerURL: server.URL}}}); err != nil {
 		t.Fatal(err)

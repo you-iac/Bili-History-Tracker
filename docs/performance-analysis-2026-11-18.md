@@ -19,7 +19,7 @@
 | 采样开始 | 2026-11-18 17:07:46，北京时间 |
 | 采样时长 | 约 30.01s |
 | CPU 样本总量 | 50.72s，平均约 1.69 个核的计算时间 |
-| 对应负载 | `perf-creator-profile.json`：90s、32 并发、capacity、creator detail |
+| 对应负载 | [perf-creator-profile.json](../scripts/perf/results/perf-creator-profile.json)：90s、32 并发、capacity、creator detail |
 | 负载时间 | 17:07:09～17:08:40，北京时间；CPU 采样落在该窗口内部 |
 | 详情资料池 | 91 个已有完整 UP 资料，随机选择；`page=1&days=30`，未请求历史快照 |
 | 本地代码对照 | `24b6be9`；Build ID 本身不能证明 VM 的 Git 提交，尚未独立读取 VM 提交信息 |

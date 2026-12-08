@@ -15,7 +15,7 @@ import (
 
 const testBVID = "BV17x411w7KC"
 
-const successBody = `{"code":0,"data":{"bvid":"BV17x411w7KC","title":"测试视频","desc":"简介","pic":"https://example.com/cover.jpg","pubdate":1700000000,"duration":42,"owner":{"mid":12345,"name":"测试UP"}}}`
+const successBody = `{"code":0,"data":{"bvid":"BV17x411w7KC","title":"测试视频","desc":"简介","pic":"https://example.com/cover.jpg","pubdate":1700000000,"duration":42,"owner":{"mid":12345,"name":"测试UP"},"stat":{"view":1234,"reply":56}}}`
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
@@ -51,6 +51,8 @@ func TestGetVideo(t *testing.T) {
 	if requests != 1 || video.Platform != "bilibili" || video.ID != testBVID || video.Title != "测试视频" ||
 		video.Description != "简介" || video.Creator.ID != "12345" || video.Creator.Name != "测试UP" ||
 		video.DurationSeconds != 42 || video.PublishedAt == nil || video.PublishedAt.Unix() != 1700000000 ||
+		video.ViewCount == nil || *video.ViewCount != 1234 ||
+		video.CommentCount == nil || *video.CommentCount != 56 ||
 		video.URL != "https://www.bilibili.com/video/"+testBVID || video.CoverURL != "https://example.com/cover.jpg" ||
 		video.SourceURL != videoEndpoint+"?bvid="+testBVID || video.ObservedAt.Before(before) || video.ObservedAt.After(time.Now()) {
 		t.Fatalf("unexpected normalized video: %+v", video)
@@ -117,6 +119,18 @@ func TestMissingPublicationTimeStaysUnknown(t *testing.T) {
 	video, err := withResponse(200, body).GetVideo(context.Background(), testBVID)
 	if err != nil || video.PublishedAt != nil {
 		t.Fatalf("expected unknown publication time, got %+v, %v", video.PublishedAt, err)
+	}
+}
+
+func TestNegativeAndMissingCountsStayUnknown(t *testing.T) {
+	for _, body := range []string{
+		strings.Replace(successBody, `"stat":{"view":1234,"reply":56}`, `"stat":{"view":-1,"reply":-1}`, 1),
+		strings.Replace(successBody, `,"stat":{"view":1234,"reply":56}`, "", 1),
+	} {
+		video, err := withResponse(http.StatusOK, body).GetVideo(context.Background(), testBVID)
+		if err != nil || video.ViewCount != nil || video.CommentCount != nil {
+			t.Fatalf("expected unknown counts, got views=%v comments=%v err=%v", video.ViewCount, video.CommentCount, err)
+		}
 	}
 }
 

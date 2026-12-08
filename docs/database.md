@@ -1,6 +1,6 @@
 # 数据库设计：当前索引、业务快照与指标采样
 
-设计由 [0001](../backend/internal/storage/migrations/0001_init.sql) 建表；[0002](../backend/internal/storage/migrations/0002_video_snapshot_version.sql) 曾增加过滤规则版本列，[0003](../backend/internal/storage/migrations/0003_drop_video_snapshot_version.sql) 删除该列，[0004](../backend/internal/storage/migrations/0004_observation_status.sql) 为调度目标增加最近采集状态与看板索引。当前 `PRAGMA user_version = 4`，过滤版本仅由适配器代码管理；服务在成功查询后自动写入。内容设计为五张表，分成三类职责：
+设计由 [0001](../backend/internal/storage/migrations/0001_init.sql) 建表；[0002](../backend/internal/storage/migrations/0002_video_snapshot_version.sql) 曾增加过滤规则版本列，[0003](../backend/internal/storage/migrations/0003_drop_video_snapshot_version.sql) 删除该列，[0004](../backend/internal/storage/migrations/0004_observation_status.sql) 为调度目标增加最近采集状态与看板索引，[0005](../backend/internal/storage/migrations/0005_collection_activity.sql) 为 `videos` 增加评论数字段并接入当前值与日采样，同时保存半小时采集统计与视频积压摘要。当前 `PRAGMA user_version = 5`，过滤版本仅由适配器代码管理；服务在成功查询后自动写入。内容设计为五张表，分成三类职责：
 
 | 类别 | 表 | 保存什么 | 增长方式 |
 |---|---|---|---|
@@ -17,7 +17,7 @@
 | 变化类型 | 例子 | 频率 | 存放位置 |
 |---|---|---|---|
 | 内容变化 | 标题、简介、封面、分P结构、作者昵称、签名、头像 | 极低 | 版本表（写完整快照） |
-| 计数变化 | 播放量、点赞、弹幕、收藏、粉丝数 | 每次查询都变 | 当前表整数列，原地覆盖 |
+| 计数变化 | 播放量、评论数、点赞、弹幕、收藏、粉丝数 | 每次查询都变 | 当前表整数列，原地覆盖 |
 | 状态变化 | 可访问、受限、审核 | 低但关键 | 完整快照里保留证据，但**不参与内容指纹**；状态机后续单独设计 |
 
 如果让内容指纹覆盖接口返回的全部字段，播放量每增加一次就会产生一条版本，版本表实际变成每次查询的日志。按 1 万个视频、每天查询 4 次估算，全量记录约 1460 万行/年；而只记录真实内容变化，按每个视频每年变化 3 次估算约 3 万行/年。
@@ -91,10 +91,13 @@
 | `published_at` | INTEGER，可空 | 列表排序和游标分页的索引列，不能靠 join 版本表获得 |
 | `duration_seconds` | INTEGER | 时长筛选与展示，体积小 |
 | `view_count` | INTEGER，可空 | 最近一次成功观测的播放量，原地覆盖 |
+| `comment_count` | INTEGER，可空 | 0005 追加；成功视频观测写入当前值，并按 UTC 日记录 `metric_samples` 的 `comment` 采样；读取/展示尚未接入 |
 | `first_seen_at` | INTEGER | 系统首次成功取得该视频元数据的时间 |
 | `last_observed_at` | INTEGER | 最近一次成功取得该视频元数据的时间；监控调度按它找最久未检查的目标 |
 | `current_hash` | BLOB | 当前**内容指纹**，是“是否需要写版本”的唯一比较依据 |
 | `current_seq` | INTEGER | 当前内容在 `video_versions` 中的 `seq`，用于详情页一次主键定位 |
+
+`comment_count` 由 0005 以 `ALTER TABLE` 追加，物理列序位于 `current_seq` 之后；上表按逻辑分组放在 `view_count` 附近。
 
 从当前表移除的内容：`description`、`cover_url`、`url`、`source_url`。前两个由版本表提供，`url` 可由 BV 拼出。当前表不再保存“最近一次查询的来源地址”：同一目标的来源由平台和 ID 决定；每次内容变化时的来源记录在版本行上。
 
@@ -273,7 +276,7 @@ fingerprint = SHA256("bht-content-v1\n" + canonicalJSON(projection(payload)))[0:
 | `platform` | TEXT，主键组成部分 | 平台名 |
 | `subject_type` | TEXT，主键组成部分 | `creator` 或 `video` |
 | `subject_id` | TEXT，主键组成部分 | 作者 ID 或视频 ID |
-| `metric` | TEXT，主键组成部分 | 指标名，例如 `follower`、`view`、`like` |
+| `metric` | TEXT，主键组成部分 | 指标名，例如 `follower`、`view`、`comment`、`like` |
 | `sampled_at` | INTEGER，主键组成部分 | 采样窗口起点，UTC 毫秒 |
 | `value` | INTEGER | 该窗口内的观测值 |
 
@@ -287,7 +290,7 @@ fingerprint = SHA256("bht-content-v1\n" + canonicalJSON(projection(payload)))[0:
 4. **失败不写**。超时、限流、解析失败都不产生行。
 5. **只采已入库目标**。目标不存在时跳过，不因采样创建当前表行。
 
-当前表的 `view_count`、`follower_count` 是“最后一次任意观测的值”，用于即时展示；`metric_samples` 是“日窗口采样值”，用于曲线。两者可能不同，用途不同，不算重复。粉丝增加、播放增加不产生版本，也不触发事件通知。
+当前表的 `view_count`、`comment_count`、`follower_count` 是“最后一次任意观测的值”，用于即时展示；`metric_samples` 是“日窗口采样值”，用于曲线。两者可能不同，用途不同，不算重复。粉丝增加、播放或评论增加不产生版本，也不触发事件通知。评论数与播放量共用一条采集路径：每次成功视频观测写当前值，并用 `(platform, subject_type='video', subject_id, metric='comment', sampled_at=UTC 当天零点)` 更新当天采样。
 
 ## 表结构示意图
 
@@ -343,7 +346,7 @@ fingerprint = SHA256("bht-content-v1\n" + canonicalJSON(projection(payload)))[0:
 ```text
 约 150 B/行 · 4 KB 页满载约 27 行，实际约 18–19 行
 [platform 8][video_id 12][creator_id 6–19][title 30–150]
-[published 0/6][duration 1–2][view 0–6][seen 6+6][hash 8][seq 1–2]
+[published 0/6][duration 1–2][view 0–6][seen 6+6][hash 8][seq 1–2][comments 0–6]
 ```
 
 | 字段 | 类型 | 可空 | 典型字节 | 说明 |
@@ -561,7 +564,7 @@ SQLite 文件头里预留了两个 4 字节整数，正好覆盖这两件事：
 | PRAGMA | 作用 | 本项目取值 |
 |---|---|---|
 | `application_id` | 标识文件属于哪个应用，防止误开其他 SQLite 库 | `1112036401`（ASCII `BHT1`） |
-| `user_version` | 表结构版本，每次结构变更递增 | 当前为 `4`，由 0001 → 0004 顺序迁移 |
+| `user_version` | 表结构版本，每次结构变更递增 | 当前为 `5`，由 0001 → 0005 顺序迁移 |
 
 读取方式是一条 PRAGMA，不需要额外的元数据表：
 
@@ -592,6 +595,16 @@ PRAGMA user_version;
 [migration_test.go](../backend/internal/storage/migration_test.go) 验证 schema 1/2 升级到 3 后，过滤版本列已删除、历史内容和指针不变、重复打开正常；[snapshot_test.go](../backend/internal/provider/bilibili/snapshot_test.go) 验证快照裁剪、指纹不变和新旧快照共存。已有 0001/0002 迁移保持不变，不能通过删除旧迁移来修改已升级的数据库。
 
 版本号本身不要写进文件名或目录名，它只存在数据库文件里，跟着备份一起移动。
+
+### 调度采集窗口
+
+[0005_collection_activity.sql](../backend/internal/storage/migrations/0005_collection_activity.sql) 除新增采集统计表外，还通过 `ALTER TABLE videos ADD COLUMN comment_count INTEGER CHECK (comment_count >= 0)` 增加视频评论数，与 `view_count` 同语义：未知为 `NULL`、真实零为 `0`，不设默认值。评论数采集已接入：成功视频观测写入 `videos.comment_count`，并按 UTC 日写入 `metric_samples` 的 `comment` 采样；读取接口和页面展示尚未实现。并入 0005 是因为该版本还未在真实服务器执行，避免为单列再迭代一个 schema 版本，后续接入不需要新增版本。
+
+同一迁移新增 `collection_activity`，主键为 `(platform, start_at)`，以整点和半点为窗口边界。成功与失败总数按窗口合并，`observed_ms` 表示累计覆盖时长，`success_duration_ms` 累计成功目标的耗时（毫秒，失败目标不计入），平均成功耗时 = `success_duration_ms / success`。积压以同一窗口最近一次采样为末值，峰值取窗口内最大值。随写入保存进程标识，同一窗口里的同进程重试去重，正常重启后的新进程合并各自结果。每平台每天通常产生 48 个窗口。实时 30 秒桶只保存在内存中，现有目标和观测历史不参与回填。
+
+### 调度配额控制
+
+配额控制不新增数据库表或版本。默认配置写在 [quota_types.go](../backend/internal/tracker/quota_types.go) 的 `DefaultSchedulerConfig` 中；后台调整、当前配额、冷却和最近100条控制记录只存在本进程内，重启恢复默认并清空这些运行记录。[scheduler.go](../backend/internal/storage/scheduler.go) 只读取既有 `tracking_targets` 的周期与到期需求，并保护目标的并发修改。半小时采集历史仍使用上文的 schema 5，不受配额重置影响。算法与边界见[采集配额控制](scheduler-control.md)。
 
 ## 写入规则
 

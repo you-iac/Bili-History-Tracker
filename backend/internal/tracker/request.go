@@ -88,24 +88,21 @@ func (t *Tracker) RequestTarget(ctx context.Context, kind, id string) (string, e
 	// 无新 goroutine；handler 同步等待。查询即使刚好耗尽预算，只要返回有效资料仍允许保存。
 	writeRoot := context.WithoutCancel(ctx)
 	err = requestStage(writeRoot, t.budgets.Persist, "persist", "unknown", func(phase context.Context) error {
-		var result storage.SaveResult
-		var err error
-		var metric *int64
-		metricName := "view"
-		if kind == "video" {
-			result, err = t.requests.SaveVideo(phase, video, fingerprint)
-			metric = video.ViewCount
-		} else {
-			result, err = t.requests.SaveCreator(phase, profile, fingerprint)
-			metric, metricName = profile.FollowerCount, "follower"
+		logPersisted := func(result storage.SaveResult) {
+			t.log.Add(Entry{Time: time.Now(), Level: "info", Target: kind + ":" + id, Action: "request_persist", Message: "ok", VersionAdded: result.VersionAdded, Detail: fmt.Sprintf("seq=%d", result.Seq)})
 		}
+		if kind == "video" {
+			_, err := t.saveVideoSnapshot(phase, t.requests, video, fingerprint, logPersisted, nil)
+			return err
+		}
+		result, err := t.requests.SaveCreator(phase, profile, fingerprint)
 		if err != nil {
 			return errors.Join(ErrTargetStorage, err)
 		}
-		t.log.Add(Entry{Time: time.Now(), Level: "info", Target: kind + ":" + id, Action: "request_persist", Message: "ok", VersionAdded: result.VersionAdded, Detail: fmt.Sprintf("seq=%d", result.Seq)})
+		logPersisted(result)
 		// 显式申请的指标属于 persist 阶段，失败传回调用方，保留已经提交的资料。
-		if metric != nil {
-			if err := t.requests.RecordMetric(phase, t.platform, kind, id, metricName, dayWindow(time.Now()), *metric); err != nil {
+		if profile.FollowerCount != nil {
+			if err := t.requests.RecordMetric(phase, t.platform, kind, id, "follower", dayWindow(time.Now()), *profile.FollowerCount); err != nil {
 				return errors.Join(ErrTargetStorage, err)
 			}
 		}
@@ -114,7 +111,7 @@ func (t *Tracker) RequestTarget(ctx context.Context, kind, id string) (string, e
 	if err != nil {
 		return "", err
 	}
-	target := storage.Target{Platform: t.platform, TargetType: kind, TargetID: id, IntervalSeconds: int64(DefaultInterval.Seconds())}
+	target := storage.Target{Platform: t.platform, TargetType: kind, TargetID: id, IntervalSeconds: int64(t.TargetInterval().Seconds())}
 	result := "tracking"
 	err = requestStage(writeRoot, t.budgets.Target, "target", "unknown", func(phase context.Context) error {
 		inserted, err := t.requests.AddRequestedTarget(phase, target, time.Now())

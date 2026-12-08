@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"bili-history-tracker/backend/internal/storage"
+	"bili-history-tracker/backend/internal/tracker"
 )
 
 type dashboardReader interface {
@@ -135,6 +136,10 @@ func (s *Server) library(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) management(w http.ResponseWriter, r *http.Request) {
 	data := s.base(r, "manage", "关注管理", "添加你关心的视频和 UP 主，让变化持续被记录。")
+	data.DefaultIntervalSeconds = int64(tracker.DefaultInterval / time.Second)
+	if s.tracker != nil {
+		data.DefaultIntervalSeconds = int64(s.tracker.TargetInterval() / time.Second)
+	}
 	data.CreatorID = normalizeID("creator", r.URL.Query().Get("creator"))
 	if data.CreatorID != "" && !validID("creator", data.CreatorID) {
 		data.Error = "作者标识无效，请填写 UID 或作者空间链接。"

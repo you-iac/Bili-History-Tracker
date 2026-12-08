@@ -1,0 +1,40 @@
+{{define "collection"}}
+{{template "scheduler" .}}
+<section class="panel collection-panel" data-collection aria-labelledby="collection-title">
+  <div class="collection-heading">
+    <h2 id="collection-title">采集调度统计</h2>
+    <label>统计范围
+      <select data-collection-range>
+        <option value="live">最近 1 小时 · 30 秒</option>
+        <option value="24h">最近 24 小时 · 30 分钟</option>
+        <option value="7d">最近 7 天 · 30 分钟</option>
+        <option value="30d">最近 30 天 · 30 分钟</option>
+      </select>
+    </label>
+  </div>
+  <dl class="collection-summary" aria-label="所选时段采集结果">
+    <div><dt>时段采集总数</dt><dd data-collection-total>—</dd></div>
+    <div><dt>成功</dt><dd data-collection-success>—</dd></div>
+    <div><dt>失败</dt><dd data-collection-failure>—</dd></div>
+    <div><dt>成功率</dt><dd data-collection-rate>—</dd></div>
+  </dl>
+  <dl class="collection-summary">
+    <div><dt>待采集视频</dt><dd data-collection-count>—</dd></div>
+    <div><dt>最老超期</dt><dd data-collection-delay>—</dd></div>
+    <div><dt>平均成功耗时</dt><dd data-collection-avg>—</dd></div>
+  </dl>
+  <p class="collection-note" data-collection-sample></p>
+  <p class="collection-note" data-collection-status role="status">正在读取采集统计…</p>
+  <figure>
+    <figcaption>调度采集次数 <span class="collection-legend success">成功</span><span class="collection-legend failure">失败</span></figcaption>
+    <div class="collection-chart" data-collection-chart="queries"></div>
+  </figure>
+  <figure>
+    <figcaption>待采集视频数</figcaption>
+    <div class="collection-chart" data-collection-chart="backlog"></div>
+  </figure>
+  <p class="collection-detail" data-collection-detail hidden></p>
+  <noscript><p class="collection-note">启用 JavaScript 后可查看采集统计图。</p></noscript>
+</section>
+<script src="/assets/collection.js" defer></script>
+{{end}}

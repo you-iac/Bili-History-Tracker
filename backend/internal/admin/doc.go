@@ -1,11 +1,12 @@
 // Package admin 提供 8182 端口的本地后台：查看跟踪目标、查询日志和入库详情，
 // 并允许添加、删除、立即查询目标和调整查询间隔。
-// 不提供 Agent JSON 协议；图表、轮询和导入使用 /manage 下的页面内部交互。
+// 不提供 Agent JSON 协议；对象图表、轮询和导入使用 /manage，调度统计使用 /logs/collection。
+// /manage/scheduler 提供自动/手动配额配置、状态和审计，见 docs/scheduler-control.md。
 // 公共接口独立在 publicapi，管理监听应保持本机可达。见 docs/public-api.md。
 // 作者视频经 discovery 提供统一发现、分页及显式导入；列表不写内容或关注，
 // 添加全部和逐项选择共用写入用例。设计见 docs/video-discovery.md。
 //
-// 输入：浏览器提交的表单（type、id、interval_hours）和 URL 参数。
+// 输入：浏览器提交的表单（type、id、interval_value、interval_unit）和 URL 参数。
 // 输出：HTML 页面；副作用是写 tracking_targets、触发 tracker.RunNow、
 // 读取 storage 的详情和统计。
 // 它不认识：B站端点、指纹算法、调度器内部循环；自身不直接请求上游，

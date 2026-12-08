@@ -47,7 +47,7 @@ func (s *Service) SyncSummaries(ctx context.Context, kind string, ids ...string)
 	browse := len(ids) > 0
 	requested := map[string]bool{}
 	if len(ids) == 0 {
-		for _, f := range s.state.Follows {
+		for _, f := range s.firstFollowsLocked(kind, 24) {
 			if f.Kind == kind {
 				ids = append(ids, f.ID)
 				if len(ids) >= 24 {
@@ -74,10 +74,14 @@ func (s *Service) SyncSummaries(ctx context.Context, kind string, ids ...string)
 		}
 	}
 	targets := map[string]Follow{}
-	for _, f := range s.state.Follows {
+	for _, f := range s.followSliceLocked(kind, ids...) {
 		if f.Kind == kind && requested[f.ID] {
 			targets[f.ID] = f
 		}
+	}
+	if err := s.readErrorLocked(); err != nil {
+		s.mu.Unlock()
+		return 0, err
 	}
 	if base == "" || len(targets) == 0 {
 		s.mu.Unlock()
@@ -98,13 +102,18 @@ func (s *Service) SyncSummaries(ctx context.Context, kind string, ids ...string)
 			s.mu.Lock()
 			valid := base == s.state.ServerURL && epoch == s.serverEpoch
 			found := false
-			for _, current := range s.state.Follows {
+			for _, current := range s.followSliceLocked(kind, id) {
 				if current.Kind == kind && current.ID == id && sameFollow(current, targets[id]) {
 					found = true
 					break
 				}
 			}
+			lookupErr := s.readErrorLocked()
 			s.mu.Unlock()
+			if lookupErr != nil {
+				readErr = lookupErr
+				break
+			}
 			if !valid {
 				readErr = &Error{Message: "服务器已切换，请刷新。", Status: 409}
 				break
@@ -134,7 +143,7 @@ func (s *Service) SyncSummaries(ctx context.Context, kind string, ids ...string)
 	if base != s.state.ServerURL || epoch != s.serverEpoch {
 		readErr = &Error{Message: "服务器已切换，请重新读取关注资料。", Status: 409}
 	} else {
-		next := s.copyState()
+		next := s.copyFollowsLocked(kind, ids...)
 		now := time.Now().UTC()
 		for index, f := range next.Follows {
 			original, tracked := targets[f.ID]
@@ -149,6 +158,9 @@ func (s *Service) SyncSummaries(ctx context.Context, kind string, ids ...string)
 				readErr = err
 			}
 		}
+	}
+	if err := s.readErrorLocked(); err != nil {
+		call.count, readErr = 0, err
 	}
 	call.err = readErr
 	delete(s.summaryCalls, key)
