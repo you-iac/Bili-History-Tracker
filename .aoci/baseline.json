@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-30T13:12:20Z",
-  "updated_at": "2026-12-08T03:12:16Z",
+  "updated_at": "2026-12-08T03:22:25Z",
   "files": {
     ".gitattributes": {
       "role": "index",
@@ -305,9 +305,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "76f52ef8eaca96ee3325b995f1ff71014e1129508ae76e49f40f22beb649e8ba",
-      "size": 119382,
-      "normalized_sha256": "76f52ef8eaca96ee3325b995f1ff71014e1129508ae76e49f40f22beb649e8ba"
+      "sha256": "c96a854e618a08ff4c80b6d1f4f640523cb09552f6a21fe043d0c87473a52eba",
+      "size": 119391,
+      "normalized_sha256": "c96a854e618a08ff4c80b6d1f4f640523cb09552f6a21fe043d0c87473a52eba"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -1015,10 +1015,10 @@
     },
     "backend/internal/publicview/data.go": {
       "role": "index",
-      "sha256": "c5b434dabc049608f63ed5f4f2ffb780aa26cf96a99178dd5efa41aeee45a6a0",
-      "size": 10997,
-      "normalized_sha256": "c5b434dabc049608f63ed5f4f2ffb780aa26cf96a99178dd5efa41aeee45a6a0",
-      "format_sha256": "c5b434dabc049608f63ed5f4f2ffb780aa26cf96a99178dd5efa41aeee45a6a0",
+      "sha256": "8b4a0c648493f8f01a42a38efbd3c3bd103eb7487c27a8407a775985ba31f722",
+      "size": 10986,
+      "normalized_sha256": "8b4a0c648493f8f01a42a38efbd3c3bd103eb7487c27a8407a775985ba31f722",
+      "format_sha256": "8b4a0c648493f8f01a42a38efbd3c3bd103eb7487c27a8407a775985ba31f722",
       "format_kind": "gofmt"
     },
     "backend/internal/publicview/detail_test.mjs": {
@@ -1067,10 +1067,10 @@
     },
     "backend/internal/publicview/sections_test.go": {
       "role": "observe",
-      "sha256": "86f74c073ce49224d4cdc01b264910fb1260f639330baba6bbb246c3fe397b18",
-      "size": 6033,
-      "normalized_sha256": "86f74c073ce49224d4cdc01b264910fb1260f639330baba6bbb246c3fe397b18",
-      "format_sha256": "86f74c073ce49224d4cdc01b264910fb1260f639330baba6bbb246c3fe397b18",
+      "sha256": "25bb8fbbb69e4db7f9f7bbb670528e9bbb3fd84f9d3d3fd2f1fe9b7be8365466",
+      "size": 8154,
+      "normalized_sha256": "25bb8fbbb69e4db7f9f7bbb670528e9bbb3fd84f9d3d3fd2f1fe9b7be8365466",
+      "format_sha256": "25bb8fbbb69e4db7f9f7bbb670528e9bbb3fd84f9d3d3fd2f1fe9b7be8365466",
       "format_kind": "gofmt"
     },
     "backend/internal/publicview/server.go": {
