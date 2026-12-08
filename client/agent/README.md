@@ -65,6 +65,7 @@ Agent 是运行在本机的 Go 程序：提供网页、本地 UP/视频关注库
 | `POST /api/remote/test` | 测试已保存服务器的JSON能力 |
 | `GET /api/overview` | 本地关注/待提交数量、服务器地址与最近公开总览 |
 | `POST /api/overview/refresh` | 用既有UP/视频库接口聚合总数与首页列表并缓存 |
+| `GET /api/remote/search?kind=creator&q=名称&page=1` | 添加关注时只查询服务器已收录资料，拒绝空关键词，不从 B 站补资料 |
 | `GET /api/remote/catalog?kind=creator&q=&sort=published&page=1` | 名称/链接搜索，透传排序和可选 owner，补个人关注标记 |
 | `GET /api/creator-videos/{UID}?scope=followed或discovered&sort=published&page=1` | UP 详情的关注/未关注投稿，支持 q 搜索和分页前排序，只读不启动扫描 |
 | `GET /api/images/{kind}/{id}?seq=1` | 从既有快照解析头像/封面URL并按版本缓存；返回url/seq/available/cached，不代理图片文件 |

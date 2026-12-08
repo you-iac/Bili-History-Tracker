@@ -4,7 +4,10 @@ package httpapi
 import (
 	"encoding/json"
 	"mime"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -67,7 +70,7 @@ func TestModuleMIMEOverridesMachineMapping(t *testing.T) {
 	defer mime.AddExtensionType(".mjs", original)
 	_ = mime.AddExtensionType(".mjs", "text/plain")
 	h := setup(t)
-	for _, asset := range []string{"app.js", "navigation.js", "library.js", "history.js", "view.mjs", "trend.mjs", "cards.js", "detail.js", "detail-sources.mjs", "creator-videos.js", "images.js"} {
+	for _, asset := range []string{"app.js", "navigation.js", "library.js", "follow-search.js", "history.js", "view.mjs", "trend.mjs", "cards.js", "detail.js", "detail-sources.mjs", "creator-videos.js", "images.js"} {
 		for _, method := range []string{"GET", "HEAD"} {
 			r := h.call(method, "/"+asset, "")
 			if r.Code != 200 || !strings.HasPrefix(r.Header().Get("Content-Type"), "text/javascript") || r.Header().Get("X-Content-Type-Options") != "nosniff" {
@@ -97,5 +100,51 @@ func TestCatalogLimitBounds(t *testing.T) {
 		if r := h.call("GET", path, ""); r.Code != 400 {
 			t.Fatal(path, r.Code, r.Body.String())
 		}
+	}
+}
+
+func TestRecordedSearchRequiresQueryAndDoesNotFollow(t *testing.T) {
+	h := setup(t)
+	var requests atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if r.Method != "GET" || r.URL.Path != "/creators" || r.Header.Get("Cookie") != "" ||
+			(r.URL.Query().Get("q") != "keyword" && r.URL.Query().Get("id") != "123") {
+			t.Errorf("unexpected upstream request: %s %s", r.Method, r.URL)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"page":1,"limit":18,"total":2,"items":[{"kind":"creator","id":"123","name":"已关注"},{"kind":"creator","id":"456","name":"候选"}]}`))
+	}))
+	defer upstream.Close()
+	if err := h.s.library.Configure(upstream.URL); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.s.library.Add("creator", "123"); err != nil {
+		t.Fatal(err)
+	}
+	base := "/api/remote/search?kind=creator"
+	for _, suffix := range []string{"", "&q=++", "&q=https://invalid.example/123", "&q=keyword&page=0"} {
+		if r := h.call("GET", base+suffix, ""); r.Code != 400 {
+			t.Fatal(suffix, r.Code, r.Body.String())
+		}
+	}
+	if requests.Load() != 0 {
+		t.Fatal("invalid search reached server")
+	}
+	for _, q := range []string{"keyword", "https://space.bilibili.com/123"} {
+		r := h.call("GET", base+"&q="+q, "")
+		var data struct {
+			Items []struct {
+				ID       string `json:"id"`
+				Followed bool   `json:"followed"`
+			}
+		}
+		if r.Code != 200 || json.Unmarshal(r.Body.Bytes(), &data) != nil || len(data.Items) != 2 ||
+			data.Items[0].ID != "123" || !data.Items[0].Followed || data.Items[1].Followed {
+			t.Fatal(r.Code, r.Body.String())
+		}
+	}
+	if requests.Load() != 2 || h.s.library.List("creator", "", 1).Total != 1 {
+		t.Fatal("search made extra requests or changed local follows")
 	}
 }
