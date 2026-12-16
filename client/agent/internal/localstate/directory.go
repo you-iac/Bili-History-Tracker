@@ -16,7 +16,7 @@ type DirectoryInfo struct {
 	Bytes           int64  `json:"state_bytes"`
 }
 
-var stateFiles = []string{"library.json", "history.json", "scan.json", "cookie.protected", "config/client.json"}
+var stateFiles = []string{"config.json", "downloads.db", "library.json", "history.json", "scan.json", "cookie.protected", "config/client.json", "config/downloads.json"}
 
 func (s *Store) DirectoryInfo() DirectoryInfo {
 	s.mu.RLock()
@@ -114,7 +114,7 @@ func (s *Store) SwitchDirectory(input string) error {
 		if e != nil {
 			return errors.New("复制状态失败，原目录仍有效")
 		}
-		if name == "config/client.json" && !json.Valid(data) {
+		if (name == "config.json" || name == "config/client.json" || name == "config/downloads.json") && !json.Valid(data) {
 			return errors.New("后台配置不是有效 JSON，原目录仍有效")
 		}
 		if e = os.MkdirAll(filepath.Dir(filepath.Join(target, name)), 0700); e == nil {

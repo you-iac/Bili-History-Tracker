@@ -36,9 +36,13 @@ Agent 是运行在本机的 Go 程序：提供网页、本地 UP/视频关注库
 
 网页通过 [go:embed](../frontend/assets.go) 发布，无需前端开发服务。更新backend后，在网页保存8181公共接口地址并测试，即可使用远程资料；8182仅提供本地管理，不再兼容旧Agent接入。自定义地址不自动改写，见[公共接口与端口迁移](../../docs/public-api.md)。Cookie仅是本地投稿发现的前置条件。自动启动/认证及历史图片URL缓存见 [启动与图片](../../docs/client-launch-media.md)。
 
+## 本地下载
+
+[下载服务](internal/download/queue.go)随 Agent 启停。详情使用 `POST /api/downloads/quick`，下载设置在活动工作目录下的 `config.json` 的 `downloads` 段，与调度、新投稿配置一起保存。评论默认按热度取至少 10 赞的前 100 条主评论和随附回复。支持按回复条件、条数或百分比筛选及主评论优先。全部路由、迁移和边界见[本地下载](../../docs/client-local-download.md)。
+
 ## 目标扩展（待实施）
 
-下载、评论/弹幕、档案管理/完整备份、自选云盘、事件增量同步，以及公共服务完整准入均留待后续。当前一个实例使用一份本地关注和配置，不提供共享实例多用户隔离。
+档案管理/完整备份、自选云盘、事件增量同步，以及公共服务完整准入均留待后续。当前一个实例使用一份本地关注和配置，不提供共享实例多用户隔离。
 
 实现与限制见 [关注库技术说明](../../docs/client-library.md)，整体目标见 [协作设计](../../docs/client-server-architecture.md)，私人数据规划见 [数据管理](../../docs/client-data-management.md)。
 

@@ -50,7 +50,7 @@ func (s *Server) libraryRoutes() {
 		if !decode(w, r, &input) {
 			return
 		}
-		if err := s.store.SwitchDirectory(input.Directory); err != nil {
+		if err := s.switchDirectory(input.Directory); err != nil {
 			apiError(w, 400, "directory_error", err.Error())
 			return
 		}

@@ -1,0 +1,537 @@
+// Package download 管理本机下载队列、可迁移投稿与只读播放。见 docs/client-local-download.md。
+// 队列连接只在持锁期间打开，切换工作目录与写入串行，媒体留在创建任务时的目录。
+package download
+
+import (
+	"bili-history-tracker/client/agent/internal/bilibili"
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	_ "modernc.org/sqlite"
+	"net/url"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"sync"
+	"time"
+)
+
+type Part struct {
+	CID               int64
+	Page, Duration    int
+	Part              string
+	File, Hash, Codec string
+	Height, Requested int
+	Size, Saved       int64
+}
+type Info struct {
+	Bvid, Title, Desc, Pic string
+	Aid                    int64
+	Pubdate                int64
+	Owner                  struct {
+		Name, Face string
+		Mid        int64
+	}
+	Pages []Part
+}
+type Options struct {
+	BV                             string
+	Video, Comments, Danmaku, Full bool
+	Pages                          []int
+	Height, HotLimit               int
+	Rule                           *CommentRule `json:",omitempty"`
+}
+type Item struct {
+	Kind                                      string
+	Page                                      int
+	Status, Message                           string
+	Count, Added, Missing, Restored, Segments int
+	Roots, Scanned, Matched, Gaps             int
+	RootsDone                                 bool `json:",omitempty"`
+	Bytes                                     int64
+	Stage                                     string       `json:",omitempty"`
+	Attempt                                   int          `json:",omitempty"`
+	Diagnostics                               []MediaIssue `json:",omitempty"`
+	Outcome                                   string       `json:",omitempty"`
+}
+type Task struct {
+	Options
+	ID, Dir, Account, Status string
+	Created                  int64
+	Info                     Info
+	Items                    []Item
+}
+type Archive struct {
+	BV, Title, Dir string
+	Updated        int64
+}
+type State struct {
+	Tasks    []Task
+	Archives map[string]Archive
+	Cursors  map[string]string
+}
+type Service struct {
+	moving    bool
+	mu, files sync.Mutex
+	state     State
+	dir       func() string
+	cookie    func() string
+	api       *bilibili.Client
+	running   string
+	cancel    context.CancelFunc
+	wake      chan struct{}
+	fault     error
+}
+
+func dbAt(path string) (*sql.DB, error) {
+	u := url.URL{Scheme: "file", Path: filepath.ToSlash(path)}
+	if filepath.VolumeName(path) != "" {
+		u.Path = "/" + u.Path
+	}
+	db, e := sql.Open("sqlite", u.String()+"?_pragma=busy_timeout(5000)&_pragma=trusted_schema(OFF)")
+	if e == nil {
+		db.SetMaxOpenConns(1)
+	}
+	return db, e
+}
+
+// New 恢复中断任务，保留暂停和取消状态。调用方应先准备工作目录中的 config.json。
+func New(dir, cookie func() string, api *bilibili.Client) (*Service, error) {
+	s := &Service{dir: dir, cookie: cookie, api: api, wake: make(chan struct{}, 1)}
+	s.state.Archives = map[string]Archive{}
+	db, e := dbAt(filepath.Join(dir(), "downloads.db"))
+	if e != nil {
+		return nil, e
+	}
+	defer db.Close()
+	if _, e = db.Exec("CREATE TABLE IF NOT EXISTS queue(id INTEGER PRIMARY KEY,data BLOB NOT NULL)"); e != nil {
+		return nil, e
+	}
+	var b []byte
+	e = db.QueryRow("SELECT data FROM queue WHERE id=1").Scan(&b)
+	if errors.Is(e, sql.ErrNoRows) {
+		return s, s.initSettings(nil)
+	}
+	if e != nil {
+		return nil, e
+	}
+	if e = json.Unmarshal(b, &s.state); e != nil {
+		return nil, e
+	}
+	for i, t := range s.state.Tasks {
+		if t.Status == "运行中" {
+			s.state.Tasks[i].Status = "等待中"
+		}
+	}
+	if s.state.Archives == nil {
+		s.state.Archives = map[string]Archive{}
+	}
+	return s, s.initSettings(b)
+}
+func (s *Service) save() error {
+	b, e := json.Marshal(s.state)
+	if e != nil {
+		return e
+	}
+	db, e := dbAt(filepath.Join(s.dir(), "downloads.db"))
+	if e != nil {
+		return e
+	}
+	defer db.Close()
+	_, e = db.Exec("INSERT OR REPLACE INTO queue VALUES(1,?)", b)
+	s.fault = e
+	if e == nil {
+		select {
+		case s.wake <- struct{}{}:
+		default:
+		}
+	}
+	return e
+}
+func (s *Service) mutate(fn func() error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	old, _ := json.Marshal(s.state)
+	if e := fn(); e != nil {
+		return e
+	}
+	if e := s.save(); e != nil {
+		s.state = State{}
+		_ = json.Unmarshal(old, &s.state)
+		return errors.New("无法保存下载队列")
+	}
+	return nil
+}
+
+// Switch 暂停领取，当前子项停止并落盘后再复制队列。
+func (s *Service) Switch(fn func() error) error {
+	s.mu.Lock()
+	if s.moving {
+		s.mu.Unlock()
+		return errors.New("正在切换工作目录")
+	}
+	s.moving = true
+	defer func() {
+		s.moving = false
+		select {
+		case s.wake <- struct{}{}:
+		default:
+		}
+		s.mu.Unlock()
+	}()
+	if s.running != "" {
+		id := s.running
+		s.cancel()
+		deadline := time.Now().Add(10 * time.Second)
+		for s.running != "" {
+			s.mu.Unlock()
+			time.Sleep(25 * time.Millisecond)
+			s.mu.Lock()
+			if time.Now().After(deadline) {
+				return errors.New("下载尚未停止，工作目录未切换")
+			}
+		}
+		for i, t := range s.state.Tasks {
+			if t.ID == id && t.Status == "运行中" {
+				s.state.Tasks[i].Status = "等待中"
+			}
+		}
+	}
+	if err := s.save(); err != nil {
+		return err
+	}
+	return fn()
+}
+func (s *Service) preview(ctx context.Context, bv string) (Info, string, error) {
+	var v Info
+	cookie := s.cookie()
+	if cookie == "" {
+		return v, "", errors.New("请先设置本机 Cookie")
+	}
+	a, k, e := s.api.Login(ctx, cookie)
+	if e != nil {
+		return v, "", e
+	}
+	e = s.api.DownloadJSON(ctx, "/x/web-interface/view", url.Values{"bvid": {bv}}, cookie, k, &v)
+	if e != nil {
+		return v, "", e
+	}
+	if v.Bvid != bv || v.Aid <= 0 || len(v.Pages) == 0 || cookie != s.cookie() {
+		return v, "", errors.New("稿件或会话无效")
+	}
+	for i, p := range v.Pages {
+		if p.CID <= 0 || p.Page != i+1 || p.Duration <= 0 {
+			return v, "", errors.New("分 P 信息缺失")
+		}
+	}
+	return v, a.ID, nil
+}
+
+type submission struct {
+	ID       string `json:"id"`
+	Existing bool   `json:"existing"`
+	Status   string `json:"status"`
+}
+
+func (s *Service) enqueue(o Options, v Info, account string, quick bool) (submission, error) {
+	var result submission
+	err := s.mutate(func() error {
+		settings, err := s.readSettings()
+		if err != nil {
+			return err
+		}
+		if quick {
+			o = settings.options(v)
+		}
+		if o.Rule != nil {
+			if !o.Comments {
+				return errors.New("请启用评论下载")
+			}
+			if e := o.Rule.validate(); e != nil {
+				return e
+			}
+			o.applyRule()
+		}
+		if o.HotLimit < 0 || o.HotLimit > 1000 || o.HotLimit > 0 && o.Full {
+			return errors.New("热门评论数量或模式无效")
+		}
+		root := settings.Root
+		if a, ok := s.state.Archives[o.BV]; ok {
+			root = filepath.Dir(a.Dir)
+		}
+		if !filepath.IsAbs(root) {
+			return errors.New("请先设置视频目录")
+		}
+		if o.Height == 0 {
+			o.Height = 1080
+		}
+		if o.Height < 144 || o.Height > 4320 {
+			return errors.New("清晰度无效")
+		}
+		t := Task{Options: o, Info: v, ID: fmt.Sprintf("%x", rand.Text()), Account: account, Created: time.Now().Unix(), Dir: filepath.Join(root, o.BV), Status: "等待中"}
+		for _, old := range s.state.Tasks {
+			if old.BV == o.BV && (old.Status == "运行中" || old.Status == "等待中" || old.Status == "已暂停") {
+				if old.Account != account || old.Video != o.Video || old.Comments != o.Comments || old.Danmaku != o.Danmaku || old.rule() != o.rule() || old.Height != o.Height || old.Full != o.Full || !slices.Equal(old.Pages, o.Pages) {
+					return errors.New("同一投稿已有不同选项的任务，请等待结束或先取消")
+				}
+				result = submission{old.ID, true, old.Status}
+				return nil
+			}
+		}
+		add := func(kind string, page int) {
+			t.Items = append(t.Items, Item{Kind: kind, Page: page, Status: "等待中"})
+		}
+		if o.Comments {
+			add("评论", 0)
+		}
+		seen := map[int]bool{}
+		for _, p := range o.Pages {
+			if p < 1 || p > len(v.Pages) || seen[p] {
+				return errors.New("分 P 无效")
+			}
+			seen[p] = true
+			if o.Danmaku {
+				add("弹幕", p)
+			}
+			if o.Video {
+				add("视频", p)
+			}
+		}
+		if len(t.Items) == 0 || len(o.Pages) == 0 && (o.Video || o.Danmaku) {
+			return errors.New("请勾选下载内容和对应分 P")
+		}
+		result = submission{t.ID, false, t.Status}
+		s.state.Tasks = append(s.state.Tasks, t)
+		return nil
+	})
+	return result, err
+}
+func (s *Service) control(id, action string) error {
+	return s.mutate(func() error {
+		for i := range s.state.Tasks {
+			t := &s.state.Tasks[i]
+			if t.ID != id {
+				continue
+			}
+			switch action {
+			case "top":
+				if t.Status != "等待中" {
+					break
+				}
+				copyTask := *t
+				copy(s.state.Tasks[1:i+1], s.state.Tasks[:i])
+				s.state.Tasks[0] = copyTask
+				return nil
+			case "pause", "cancel":
+				if t.Status == "完成" {
+					break
+				}
+				if action == "pause" {
+					t.Status = "已暂停"
+				} else {
+					t.Status = "已取消"
+				}
+				if s.running == id {
+					s.cancel()
+				}
+				return nil
+			case "resume", "retry":
+				for j, other := range s.state.Tasks {
+					if other.BV == t.BV && j != i && (other.Created > t.Created || j > i && other.Created == t.Created || other.Status == "等待中" || other.Status == "运行中" || other.Status == "已暂停") {
+						return errors.New("已有同稿件的新任务，请从本地视频库重新更新")
+					}
+				}
+				if t.Status == "完成" || t.Status == "运行中" {
+					break
+				}
+				t.Status = "等待中"
+				return nil
+			}
+			break
+		}
+		return errors.New("任务状态不允许此操作")
+	})
+}
+
+// checkpoint 在当前批次落库后推进。主楼优先时，待补回复可由同一轮主楼恢复。
+func (s *Service) checkpoint(id string, next *string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if next != nil {
+		if s.state.Cursors == nil {
+			s.state.Cursors = map[string]string{}
+		}
+		if *next == "" {
+			delete(s.state.Cursors, id)
+		} else {
+			s.state.Cursors[id] = *next
+		}
+		if e := s.save(); e != nil {
+			return "", e
+		}
+	}
+	return s.state.Cursors[id], nil
+}
+
+// Run 在 Agent 生命周期内领取任务，分页事务和已完成子项可跨重启复用。
+func (s *Service) Run(ctx context.Context) {
+	for ctx.Err() == nil {
+		s.mu.Lock()
+		var t Task
+		if s.fault == nil && !s.moving {
+			for i := range s.state.Tasks {
+				p := &s.state.Tasks[i]
+				if p.Status == "等待中" {
+					p.Status = "运行中"
+					t = *p
+					t.Items = append([]Item(nil), p.Items...)
+					break
+				}
+			}
+		}
+		if t.ID == "" {
+			s.mu.Unlock()
+			select {
+			case <-ctx.Done():
+				return
+			case <-s.wake:
+			}
+			continue
+		}
+		work, cancel := context.WithCancel(ctx)
+		s.running = t.ID
+		s.cancel = cancel
+		settings, configErr := s.readSettings()
+		s.mu.Unlock()
+		s.execute(work, &t, settings.Tools, configErr)
+		cancel()
+		s.mu.Lock()
+		for i := range s.state.Tasks {
+			p := &s.state.Tasks[i]
+			if p.ID == t.ID && p.Status == "运行中" {
+				p.Status = t.Status
+				if ctx.Err() != nil || s.moving {
+					p.Status = "等待中"
+				}
+			}
+		}
+		s.running = ""
+		_ = s.save()
+		s.mu.Unlock()
+	}
+}
+func (s *Service) progress(t *Task, i int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for j := range s.state.Tasks {
+		p := &s.state.Tasks[j]
+		if p.ID == t.ID {
+			p.Items[i] = t.Items[i]
+			if p.Items[i].Roots > 0 || p.Items[i].Status == "完成" || p.Items[i].Status == "已复用" {
+				s.state.Archives[t.BV] = Archive{t.BV, t.Info.Title, t.Dir, time.Now().Unix()}
+			}
+			return s.save()
+		}
+	}
+	return errors.New("任务不存在")
+}
+func number(i int64) string { return strconv.FormatInt(i, 10) }
+func (s *Service) execute(ctx context.Context, t *Task, tools string, configErr error) {
+	cookie := s.cookie()
+	a, k, login := s.api.Login(ctx, cookie)
+	if login == nil && (cookie == "" || a.ID != t.Account) {
+		login = errors.New("请恢复原下载账号")
+	}
+	guard := func() error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if cookie != s.cookie() {
+			return errors.New("会话已变更")
+		}
+		return login
+	}
+	watch, stop := context.WithCancel(ctx)
+	defer stop()
+	go func() {
+		for {
+			select {
+			case <-watch.Done():
+				return
+			case <-time.After(time.Second):
+				if guard() != nil {
+					stop()
+					return
+				}
+			}
+		}
+	}()
+	// 三种内容各占一个槽位，只有清单发布和队列持久化需要互斥。
+	var wg sync.WaitGroup
+	for _, kind := range []string{"视频", "弹幕", "评论"} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range t.Items {
+				item := &t.Items[i]
+				if item.Kind != kind {
+					continue
+				}
+				if item.Status == "完成" || item.Status == "已复用" {
+					continue
+				}
+				if ctx.Err() != nil {
+					return
+				}
+				item.Status = "运行中"
+				item.Message, item.Stage, item.Attempt, item.Outcome = "", "", 0, ""
+				if item.Kind == "视频" {
+					item.Stage = "检查文件与工具"
+					item.Bytes = 0
+				}
+				if s.progress(t, i) != nil {
+					stop()
+					return
+				}
+				e := guard()
+				if item.Kind == "视频" && configErr != nil {
+					e = configErr
+				}
+				if e == nil {
+					e = s.process(watch, t, i, cookie, k, tools, guard)
+				}
+				if ctx.Err() != nil {
+					return
+				}
+				if e != nil {
+					item.Status = "失败"
+					item.Message = e.Error()
+				} else {
+					if item.Status != "已复用" {
+						item.Status = "完成"
+					}
+				}
+				if s.progress(t, i) != nil {
+					stop()
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	ok := 0
+	for _, item := range t.Items {
+		if item.Status == "完成" || item.Status == "已复用" {
+			ok++
+		}
+	}
+	t.Status = "部分完成"
+	if ok == len(t.Items) {
+		t.Status = "完成"
+	} else if ok == 0 {
+		t.Status = "失败"
+	}
+}

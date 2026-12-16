@@ -1,0 +1,355 @@
+// 媒体在同卷暂存并校验。清单仅登记固定文件名，禁止网页提交命令或任意相对路径。
+package download
+
+import (
+	"bili-history-tracker/client/agent/internal/bilibili"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strconv"
+	"strings"
+	"time"
+)
+
+var mediaName = regexp.MustCompile(`^(video|P[0-9]{3,}(-[0-9]+)?)\.mp4$`)
+var bvName = regexp.MustCompile(`^BV[1-9A-HJ-NP-Za-km-z]{10}$`)
+
+type Manifest struct {
+	Version      int
+	BV           string
+	Aid          int64
+	Parts        map[string]Part
+	Updated      map[string]int64
+	CommentScope string
+}
+
+func safeDir(dir string) bool {
+	if !filepath.IsAbs(dir) || !bvName.MatchString(filepath.Base(dir)) {
+		return false
+	}
+	entries, e := os.ReadDir(dir)
+	if e != nil {
+		return false
+	}
+	real, e := filepath.EvalSymlinks(dir)
+	if e != nil || !strings.EqualFold(real, filepath.Clean(dir)) {
+		return false
+	}
+	for _, f := range entries {
+		if f.Type()&os.ModeSymlink != 0 {
+			return false
+		}
+	}
+	return true
+}
+func manifest(dir string) (Manifest, error) {
+	var m Manifest
+	if !safeDir(dir) {
+		return m, errors.New("无法确认投稿目录")
+	}
+	b, e := os.ReadFile(filepath.Join(dir, "manifest.json"))
+	if e != nil {
+		return m, e
+	}
+	if json.Unmarshal(b, &m) != nil || m.Version != 1 || m.BV != filepath.Base(dir) || m.Parts == nil || m.Updated == nil {
+		return m, errors.New("清单无效")
+	}
+	for cid, p := range m.Parts {
+		if cid != number(p.CID) || p.CID <= 0 || p.File != "" && !mediaName.MatchString(p.File) {
+			return m, errors.New("媒体映射无效")
+		}
+	}
+	return m, nil
+}
+func publish(dir, name string, v any) error {
+	f, e := os.CreateTemp(dir, ".publish-*")
+	if e != nil {
+		return e
+	}
+	defer os.Remove(f.Name())
+	encoder := json.NewEncoder(f)
+	if name == "config.json" {
+		encoder.SetIndent("", "  ")
+	}
+	e = encoder.Encode(v)
+	if e == nil {
+		e = f.Sync()
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if e != nil {
+		return e
+	}
+	return os.Rename(f.Name(), filepath.Join(dir, name))
+}
+func (s *Service) process(ctx context.Context, t *Task, i int, cookie string, k bilibili.Keys, tools string, guard func() error) error {
+	if !bvName.MatchString(t.BV) || filepath.Base(t.Dir) != t.BV {
+		return errors.New("稿件标识无效")
+	}
+	s.files.Lock()
+	locked := true
+	defer func() {
+		if locked {
+			s.files.Unlock()
+		}
+	}()
+	if e := os.MkdirAll(t.Dir, 0700); e != nil {
+		return e
+	}
+	m, e := manifest(t.Dir)
+	if os.IsNotExist(e) {
+		files, err := os.ReadDir(t.Dir)
+		if err != nil || len(files) > 0 {
+			return errors.New("同名目录已有内容，请检查后重试")
+		}
+		m = Manifest{Version: 1, BV: t.BV, Aid: t.Info.Aid, Parts: map[string]Part{}, Updated: map[string]int64{}}
+		if e = publish(t.Dir, "manifest.json", m); e != nil {
+			return e
+		}
+	} else if e != nil {
+		return e
+	}
+	if m.Aid != t.Info.Aid {
+		return errors.New("稿件身份冲突")
+	}
+	it := &t.Items[i]
+	key := it.Kind
+	if _, err := os.Stat(filepath.Join(t.Dir, "metadata.json")); os.IsNotExist(err) || it.Kind == "视频" {
+		if e = publish(t.Dir, "metadata.json", t.Info); e != nil {
+			return e
+		}
+	}
+	var p Part
+	if it.Page > 0 {
+		p = t.Info.Pages[it.Page-1]
+		cid := number(p.CID)
+		key += cid
+		old := m.Parts[cid]
+		if old.File != "" {
+			old.Page = p.Page
+			old.Part = p.Part
+			m.Parts[cid] = old
+		} else {
+			m.Parts[cid] = p
+		}
+	}
+	if e = publish(t.Dir, "manifest.json", m); e != nil {
+		return e
+	}
+	locked = false
+	s.files.Unlock()
+	if it.Kind == "视频" {
+		e = s.media(ctx, t, i, p, &m, cookie, tools, guard)
+	} else {
+		e = s.collect(ctx, t, i, cookie, k, guard)
+	}
+	if e != nil {
+		return e
+	}
+	s.files.Lock()
+	locked = true
+	latest, e := manifest(t.Dir)
+	if e != nil {
+		return e
+	}
+	if it.Kind == "视频" {
+		cid := number(p.CID)
+		latest.Parts[cid] = m.Parts[cid]
+	}
+	if it.Kind == "评论" {
+		r := t.rule()
+		order := map[string]string{"recent": "最新", "hot": "热门", "full": "全量"}[r.Mode]
+		replies := map[string]string{"none": "仅主楼", "preview": "含随附回复", "page": "每楼首屏回复", "all": "逐楼回复"}[r.ReplyMode]
+		latest.CommentScope = fmt.Sprintf("%s主评论 %d 条，%s", order, it.Roots, replies)
+		if it.Outcome == "empty" {
+			latest.CommentScope = "本次未返回可见主评论"
+		} else if it.Outcome == "filtered" {
+			latest.CommentScope = fmt.Sprintf("本次读取 %d 条主评论，均不符合筛选条件", it.Scanned)
+		} else if t.Full && it.Gaps == 0 {
+			latest.CommentScope = "完整核对"
+		}
+		if it.Gaps > 0 {
+			latest.CommentScope += "，" + it.Message
+		}
+	}
+	latest.Updated[key] = time.Now().Unix()
+	if e = publish(t.Dir, "manifest.json", latest); e == nil && it.Kind == "视频" {
+		_ = os.Remove(filepath.Join(t.Dir, ".published-"+number(p.CID)+".json"))
+	}
+	return e
+}
+func digest(path string) (string, int64, error) {
+	f, e := os.Open(path)
+	if e != nil {
+		return "", 0, e
+	}
+	defer f.Close()
+	h := sha256.New()
+	n, e := io.Copy(h, f)
+	return fmt.Sprintf("%x", h.Sum(nil)), n, e
+}
+func program(dir, name string) (string, error) {
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	if dir != "" {
+		name = filepath.Join(dir, name)
+	}
+	p, e := exec.LookPath(name)
+	if e != nil || !filepath.IsAbs(p) {
+		return "", fmt.Errorf("未找到 %s，请检查工具目录", filepath.Base(name))
+	}
+	return p, nil
+}
+func (s *Service) media(ctx context.Context, t *Task, i int, p Part, m *Manifest, cookie, tools string, guard func() error) error {
+	cid := number(p.CID)
+	old := m.Parts[cid]
+	it := &t.Items[i]
+	if old.File != "" && old.Duration == p.Duration && max(old.Height, old.Requested) >= t.Height {
+		h, n, e := digest(filepath.Join(t.Dir, old.File))
+		if e == nil && n == old.Size && h == old.Hash {
+			it.Status = "已复用"
+			it.Bytes = n
+			return nil
+		}
+	}
+	name := "video.mp4"
+	if len(t.Info.Pages) > 1 {
+		name = fmt.Sprintf("P%03d.mp4", p.Page)
+	}
+	if old.File != "" {
+		name = old.File
+	}
+	// 被替换的分 P 继续保留旧 cid 的文件，避免新弹幕挂到旧视频。
+	for key, existing := range m.Parts {
+		if key != cid && existing.File == name {
+			name = fmt.Sprintf("P%03d-%s.mp4", p.Page, cid)
+			break
+		}
+	}
+	target := filepath.Join(t.Dir, name)
+	// 发布和清单之间崩溃时，仅认领同一任务已经验证过的文件。
+	marker := ".published-" + cid + ".json"
+	var pending struct {
+		Task string
+		Part Part
+	}
+	if raw, err := os.ReadFile(filepath.Join(t.Dir, marker)); err == nil && json.Unmarshal(raw, &pending) == nil && pending.Task == t.ID && pending.Part.File == name && pending.Part.CID == p.CID {
+		if h, n, err := digest(target); err == nil && h == pending.Part.Hash && n == pending.Part.Size {
+			m.Parts[cid] = pending.Part
+			it.Status = "已复用"
+			it.Bytes = n
+			return nil
+		}
+	}
+	if _, e := os.Lstat(target); e == nil && old.File != name {
+		return errors.New("同名媒体冲突，已保留原文件")
+	}
+	it.Stage = "检查工具"
+	yt, e := program(tools, "yt-dlp")
+	if e != nil {
+		return it.recordIssue(toolFailure{"TOOL_MISSING", e.Error(), false}, -1)
+	}
+	ff, e := program(tools, "ffmpeg")
+	if e != nil {
+		return it.recordIssue(toolFailure{"TOOL_MISSING", e.Error(), false}, -1)
+	}
+	probe, e := program(tools, "ffprobe")
+	if e != nil {
+		return it.recordIssue(toolFailure{"TOOL_MISSING", e.Error(), false}, -1)
+	}
+	jar, e := os.CreateTemp("", "bht-cookie-*")
+	if e != nil {
+		return errors.New("无法创建临时会话")
+	}
+	defer os.Remove(jar.Name())
+	_, e = fmt.Fprintln(jar, "# Netscape HTTP Cookie File")
+	for _, pair := range strings.Split(cookie, ";") {
+		k, v, ok := strings.Cut(strings.TrimSpace(pair), "=")
+		if ok && e == nil {
+			_, e = fmt.Fprintf(jar, ".bilibili.com\tTRUE\t/\tTRUE\t0\t%s\t%s\n", k, v)
+		}
+	}
+	if err := jar.Close(); err != nil || e != nil {
+		return errors.New("无法写入临时会话")
+	}
+	dest, e := s.downloadTracks(ctx, t, i, p, yt, ff, jar.Name(), guard)
+	if e != nil {
+		return e
+	}
+	defer os.RemoveAll(filepath.Dir(dest))
+	if e = guard(); e != nil {
+		return e
+	}
+	if e = s.mediaStage(t, i, stageVerify); e != nil {
+		return e
+	}
+	b, e := exec.CommandContext(ctx, probe, "-v", "error", "-show_entries", "stream=codec_type,codec_name,height:format=duration,format_name", "-of", "json", dest).Output()
+	var data struct {
+		Streams []struct {
+			Codec_type, Codec_name string
+			Height                 int
+		}
+		Format struct{ Duration, Format_name string }
+	}
+	if e != nil || json.Unmarshal(b, &data) != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		code := -1
+		var exit *exec.ExitError
+		if errors.As(e, &exit) {
+			code = exit.ExitCode()
+		}
+		return it.recordIssue(toolFailure{"PROBE", "ffprobe 无法读取下载结果，请检查媒体和工具版本", false}, code)
+	}
+	audio := false
+	for _, st := range data.Streams {
+		if st.Codec_type == "audio" {
+			audio = true
+		}
+		if st.Codec_type == "video" {
+			p.Height = st.Height
+			p.Codec = st.Codec_name
+		}
+	}
+	dur, e := strconv.ParseFloat(data.Format.Duration, 64)
+	if e != nil || !audio || p.Height == 0 || !strings.Contains(data.Format.Format_name, "mp4") || math.Abs(dur-float64(p.Duration)) > 3 {
+		return it.recordIssue(toolFailure{"INVALID_MEDIA", "媒体缺少音视频轨道、格式不符或时长偏差超过 3 秒", false}, 0)
+	}
+	p.Hash, p.Size, e = digest(dest)
+	if e != nil {
+		return e
+	}
+	if e = guard(); e != nil {
+		return e
+	}
+	if e = s.mediaStage(t, i, stagePublish); e != nil {
+		return e
+	}
+	p.Requested = t.Height
+	p.File = name
+	p.Saved = time.Now().Unix()
+	pending.Task = t.ID
+	pending.Part = p
+	if e = publish(t.Dir, marker, pending); e != nil {
+		return e
+	}
+	if e = os.Rename(dest, target); e != nil {
+		return it.recordIssue(toolFailure{"PUBLISH", "无法移动成品，请检查同名文件是否被占用或目录是否可写", false}, -1)
+	}
+	it.Bytes = p.Size
+	it.Message = ""
+	m.Parts[cid] = p
+	return nil
+}

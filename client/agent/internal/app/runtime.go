@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"bili-history-tracker/client/agent/internal/bilibili"
+	"bili-history-tracker/client/agent/internal/download"
 	"bili-history-tracker/client/agent/internal/httpapi"
 	"bili-history-tracker/client/agent/internal/library"
 	"bili-history-tracker/client/agent/internal/localstate"
@@ -51,7 +52,8 @@ func Start(parent context.Context, address, directory string) (*Runtime, error) 
 	if err != nil {
 		return nil, fmt.Errorf("创建本地数据目录失败: %w", err)
 	}
-	service, err := scanner.New(bilibili.New(nil), store, 800*time.Millisecond)
+	platform := bilibili.New(nil)
+	service, err := scanner.New(platform, store, 800*time.Millisecond)
 	if err != nil {
 		_ = store.Close()
 		return nil, err
@@ -75,10 +77,20 @@ func Start(parent context.Context, address, directory string) (*Runtime, error) 
 		_ = store.Close()
 		return nil, err
 	}
+	collection.PrepareConfig()
+	downloads, err := download.New(func() string { return store.DirectoryInfo().Directory }, service.DownloadCookie, platform)
+	if err != nil {
+		_ = listener.Close()
+		service.Close()
+		_ = store.Close()
+		return nil, err
+	}
+	handler.Downloads(downloads)
 	ctx, cancel := context.WithCancel(parent)
 	r := &Runtime{store: store, scanner: service, address: listener.Addr().String(), token: handler.BootstrapToken(), cancel: cancel, done: make(chan struct{}), stopped: make(chan struct{})}
 	r.server = &http.Server{Handler: r.guard(handler), BaseContext: func(net.Listener) context.Context { return ctx }, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 20 * time.Second, WriteTimeout: 95 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10}
-	r.workers.Add(2)
+	r.workers.Add(3)
+	go func() { defer r.workers.Done(); downloads.Run(ctx) }()
 	go func() { defer r.workers.Done(); collection.RunPending(ctx) }()
 	go func() { defer r.workers.Done(); collection.RunBackground(ctx) }()
 	go func() { r.serveErr = r.server.Serve(listener); close(r.done) }()

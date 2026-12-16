@@ -1,7 +1,8 @@
-// creator-videos.js 在 UP 详情内查看关注、扫描投稿和有界批量关注；请求代际隔离切换的 UP。
+// creator-videos.js 在 UP 详情内展示投稿，支持扫描、批量关注和逐条加入下载队列。
 // 所有排序在 Agent 对完整已获取集合应用，未完成扫描持续显示部分结果。见 docs/client-catalog.md。
 // 批量仅确认成功后移除卡片，失败项保留并可随本页重试。见 docs/client-batch-follow.md。
 import {renderCards} from './cards.js';
+import {quickDownload} from './downloads.js';
 import {stateLabel} from './view.mjs';
 
 export function initCreatorVideos({api,notify,onAdd,onChanged,onSyncSummaries,images}) {
@@ -9,10 +10,11 @@ export function initCreatorVideos({api,notify,onAdd,onChanged,onSyncSummaries,im
   let uid='',connected=false,working=false,loading=false,sequence=0,lastRead=0,stamp='',scope='followed',sort='published',q='',page=1;
   let result={items:[],page:1,total:0,limit:20},job=null,configured=false,elsewhere=false;
   let view=0,progress='',followErrors=new Map();
+  const downloads=new Map(),visibleDownloads=new Map();
   const running=()=>job?.state==='running'||job?.state==='cancelling';
   function controls(){
     const disabled=!connected||working;
-    for(const el of $('creator-videos-panel').querySelectorAll('button,input,select'))el.disabled=disabled;
+    for(const el of $('creator-videos-panel').querySelectorAll('button,input,select'))el.disabled=disabled||el.dataset.submitting==='true';
     $('creator-videos-follow-page').disabled=disabled||loading||scope!=='discovered'||!result.items.some(item=>!item.followed);
     $('creator-videos-previous').disabled=disabled||loading||result.page<=1;
     $('creator-videos-next').disabled=disabled||loading||result.page*result.limit>=result.total;
@@ -34,6 +36,39 @@ export function initCreatorVideos({api,notify,onAdd,onChanged,onSyncSummaries,im
     const el=document.createElement('button');el.type='button';el.textContent=text;el.className=className;el.disabled=!connected||working;
     el.addEventListener('click',()=>act(action));return el;
   }
+  // 与关注操作分开。下载只锁住当前 BV，翻页和轮询重绘后继续显示它的入队结果。
+  function downloadAction(id,name){
+    const button=document.createElement('button'),link=document.createElement('a'),error=document.createElement('small');
+    button.type='button';button.className='card-download';button.title='按下载设置加入队列';
+    link.className='card-queued';link.href='#downloads';link.title='查看下载队列';
+    error.className='card-download-error';error.setAttribute('role','alert');
+    function paint(){
+      const state=downloads.get(id);
+      button.hidden=Boolean(state?.queued);
+      button.dataset.submitting=String(Boolean(state?.pending));
+      button.disabled=!connected||working||Boolean(state?.pending);
+      button.textContent=state?.pending?'加入中…':state?.error?'重试下载':'↓ 下载';
+      button.setAttribute('aria-label',button.textContent+' '+(name||id));
+      link.hidden=!state?.queued;link.textContent=state?.queued||'';
+      error.textContent=state?.error||'';error.hidden=!state?.error;
+    }
+    visibleDownloads.set(id,paint);paint();
+    button.addEventListener('click',async()=>{
+      if(!connected||working||!uid||downloads.get(id)?.pending||downloads.get(id)?.queued)return;
+      const token=view;
+      downloads.set(id,{pending:true});paint();
+      try{
+        const data=await quickDownload(api,id);
+        if(token!==view)return;
+        downloads.set(id,{queued:data.existing?(data.status==='已暂停'?'已暂停':'已在队列'):'✓ 已加入'});
+      }catch(e){
+        if(token!==view)return;
+        downloads.set(id,{error:e.message||'未能加入下载队列'});
+      }
+      visibleDownloads.get(id)?.();
+    });
+    return {button,link,error};
+  }
   function render(data,force){
     result=data.catalog;page=result.page;job=data.job;configured=data.configured;elsewhere=Boolean(data.busy_elsewhere);
     $('creator-videos-followed').setAttribute('aria-pressed',String(scope==='followed'));
@@ -49,8 +84,8 @@ export function initCreatorVideos({api,notify,onAdd,onChanged,onSyncSummaries,im
     if(sort==='hot')$('creator-scan-note').textContent+=' 最近热门使用近7日观测增量；新发现投稿暂无历史采样。';
     const nextStamp=JSON.stringify([scope,result.items]);
     if(force||stamp!==nextStamp){
-      stamp=nextStamp;
-      renderCards({container:$('creator-videos-rows'),data:result,kind:'video',publicMode:scope==='discovered',button,images,resolveImages:false,followErrors,
+      stamp=nextStamp;visibleDownloads.clear();
+      renderCards({container:$('creator-videos-rows'),data:result,kind:'video',publicMode:scope==='discovered',button,images,resolveImages:false,followErrors,downloadAction,
         onAdd:(kind,id)=>onAdd(kind,id),
         onRefresh:f=>api(`/api/current/video/${f.id}?refresh=1`),
         onRetry:f=>api(`/api/follows/video/${f.id}/submit`,{method:'POST',body:'{}'}),
@@ -136,8 +171,8 @@ export function initCreatorVideos({api,notify,onAdd,onChanged,onSyncSummaries,im
   window.addEventListener('bht-density',event=>density(event.detail));
   return {
     setConnected(value){connected=value;controls();},
-    show(id){sequence++;view++;followErrors=new Map();progress='';uid=id||'';scope='followed';sort='published';q='';page=1;stamp='';job=null;result={items:[],page:1,total:0,limit:20};$('creator-videos-panel').hidden=!uid;$('creator-videos-rows').replaceChildren();$('creator-videos-query').value='';$('creator-videos-sort').value=sort;$('creator-videos-error').hidden=true;controls();if(uid)load(true);},
-    leave(){sequence++;view++;uid='';loading=false;$('creator-videos-loading').hidden=true;},
+    show(id){sequence++;view++;downloads.clear();visibleDownloads.clear();followErrors=new Map();progress='';uid=id||'';scope='followed';sort='published';q='';page=1;stamp='';job=null;result={items:[],page:1,total:0,limit:20};$('creator-videos-panel').hidden=!uid;$('creator-videos-rows').replaceChildren();$('creator-videos-query').value='';$('creator-videos-sort').value=sort;$('creator-videos-error').hidden=true;controls();if(uid)load(true);},
+    leave(){sequence++;view++;downloads.clear();visibleDownloads.clear();uid='';loading=false;$('creator-videos-loading').hidden=true;},
     start,
     tick(){if(uid&&connected&&!working&&!loading&&Date.now()-lastRead>2000&&!$('creator-videos-rows').querySelector('details[open]'))return load();}
   };

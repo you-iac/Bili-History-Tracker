@@ -1,11 +1,34 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "本地关注 UP 新投稿配置（首批）",
+  "title": "本地 Agent 新投稿和下载设置",
   "type": "object",
   "additionalProperties": false,
   "required": ["version", "scheduler", "new_uploads"],
   "properties": {
     "version": {"const": 1},
+    "_help": {"type":"object","additionalProperties":{"type":"string"}},
+    "_comment": {"description":"可填写自己的配置说明，不参与运行"},
+    "downloads": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "root": {"type":"string","description":"本机视频根目录，默认是用户视频目录中的 BHT"},
+        "tools": {"type":"string","default":"","description":"工具目录，留空使用 PATH"},
+        "height": {"type":"integer","minimum":144,"maximum":4320,"default":1080},
+        "parts": {"enum":["all","first"],"default":"all"},
+        "video": {"type":"boolean","default":true},
+        "comments": {"type":"boolean","default":true},
+        "danmaku": {"type":"boolean","default":true},
+        "comment_mode": {"enum":["hot","recent","full"],"default":"hot","description":"平台热度、最新或完整核对。完整核对忽略筛选及数量限制"},
+        "limit_mode": {"enum":["count","percent","page","all"],"default":"count","description":"前 N 条、前 N%、仅首页或全部符合条件"},
+        "hot_limit": {"type":"integer","minimum":1,"maximum":1000,"default":100},
+        "percent": {"type":"integer","minimum":1,"maximum":100,"default":30,"description":"按符合条件的主评论数量向上取整，需要读完主列表"},
+        "reply_filter": {"enum":["any","with","without"],"default":"any"},
+        "min_likes": {"type":"integer","minimum":0,"maximum":2147483647,"default":10,"description":"最低主评论点赞数，包含该值，0 不限"},
+        "reply_mode": {"enum":["none","preview","page","all"],"default":"preview"},
+        "roots_first": {"type":"boolean","default":true,"description":"在额外请求楼中楼前保存全部入选主楼"}
+      },
+      "not":{"required":["video","comments","danmaku"],"properties":{"video":{"const":false},"comments":{"const":false},"danmaku":{"const":false}}}
+    },
     "scheduler": {
       "type": "object", "additionalProperties": false,
       "required": ["tick_seconds", "min_request_interval_ms"],

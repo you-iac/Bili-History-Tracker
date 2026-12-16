@@ -15,7 +15,7 @@ class Element {
 }
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
 const deferred=()=>{let resolve;const promise=new Promise(a=>{resolve=a;});return {promise,resolve};};
-function harness(t,count,handler){
+function harness(t,count,handler,download){
   const originals={document:globalThis.document,window:globalThis.window,localStorage:globalThis.localStorage};
   const elements=new Map(),calls=[],notices=[],followed=new Set(),items=Array.from({length:count},(_,i)=>({id:'BV-test-'+i,kind:'video',name:'视频 '+i}));
   const $=id=>{if(!elements.has(id))elements.set(id,new Element());return elements.get(id);};
@@ -25,6 +25,7 @@ function harness(t,count,handler){
   t.after(()=>Object.assign(globalThis,originals));
   const api=async(path,options)=>{
     calls.push({path,options});
+    if(path==='/api/downloads/quick')return download(JSON.parse(options.body),options.method);
     if(path==='/api/follows/batch'){
       const {ids,creator_id}=JSON.parse(options.body);
       assert.equal(creator_id,'123');assert.ok(ids.length>0&&ids.length<=10);
@@ -34,7 +35,7 @@ function harness(t,count,handler){
       return data;
     }
     assert.match(path,/^\/api\/creator-videos\//);
-    const visible=path.includes('scope=discovered')?items.filter(item=>!followed.has(item.id)):[];
+    const visible=path.includes('scope=discovered')?items.filter(item=>!followed.has(item.id)):items.filter(item=>followed.has(item.id)).map(item=>({id:item.id,summary:item}));
     return {catalog:{items:visible.slice(0,30),page:1,total:visible.length,limit:30},job:{state:'complete',count:items.length,total:items.length,message:'完成'},configured:true};
   };
   const ui=initCreatorVideos({api,notify:(...args)=>notices.push(args),onChanged:async()=>{},images:{show(){}},onAdd:()=>assert.fail('single follow used')});
@@ -42,6 +43,51 @@ function harness(t,count,handler){
   const open=async()=>{ui.show('123');await flush();await $('creator-videos-discovered').click();await flush();};
   return {ui,$,calls,notices,items,followed,open,batches:()=>calls.filter(c=>c.path==='/api/follows/batch').map(c=>JSON.parse(c.options.body).ids)};
 }
+
+test('UP 两个列表都能按 BV 原地下载，刷新后仍防连点，不触发关注或重新扫描',async t=>{
+  const pending=deferred(),sent=[];
+  const h=harness(t,2,null,(body,method)=>{sent.push({body,method});return pending.promise;});
+  h.followed.add(h.items[0].id);
+  const rows=h.$('creator-videos-rows'),download=()=>rows.querySelector('.card-download');
+  h.ui.show('123');await flush();
+  assert.ok(download());
+  const first=download().click();
+  assert.ok(download().disabled);
+  await h.$('creator-videos-followed').click();await flush();
+  assert.ok(download().disabled);
+  download().click();
+  await h.$('creator-videos-discovered').click();await flush();
+  assert.equal(download().disabled,false);
+  const second=download().click();
+  assert.deepEqual(sent,[0,1].map(i=>({body:{BV:h.items[i].id},method:'POST'})));
+  pending.resolve({existing:false,status:'等待中'});await Promise.all([first,second]);
+  assert.equal(rows.querySelector('.card-queued').hidden,false);
+  assert.equal(rows.querySelector('.card-queued').href,'#downloads');
+  assert.equal(h.followed.size,1);
+  assert.equal(h.calls.filter(c=>c.options?.method==='POST').length,2);
+  assert.deepEqual(h.notices,[]);
+});
+
+test('下载失败只提示当前卡片，允许重试，已有任务与迟到结果独立显示',async t=>{
+  const late=deferred();let n=0;
+  const h=harness(t,2,null,async()=>{
+    if(++n===1)throw Error('请配置 Cookie');
+    if(n===2)return {existing:true,status:'已暂停'};
+    return late.promise;
+  });
+  await h.open();
+  const rows=h.$('creator-videos-rows'),buttons=()=>rows.querySelectorAll('.card-download');
+  await buttons()[0].click();
+  assert.match(rows.querySelector('.card-download-error').textContent,/Cookie/);
+  assert.equal(buttons()[0].disabled,false);
+  await buttons()[0].click();
+  assert.match(rows.querySelector('.card-queued').textContent,/已暂停/);
+  const task=buttons()[1].click();h.ui.leave();await h.open();
+  late.resolve({existing:false});await task;
+  assert.ok(rows.querySelectorAll('.card-queued').every(el=>el.hidden));
+  assert.ok(buttons().every(el=>!el.disabled));
+  assert.deepEqual(h.notices,[]);
+});
 
 test('30项只发3批，串行等待确认；重复点击无请求，期间保留进度，不显示汇总',async t=>{
   const first=deferred();const h=harness(t,30,(_ids,n)=>n===1?first.promise:undefined);await h.open();

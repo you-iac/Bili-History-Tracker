@@ -1,7 +1,7 @@
 # 客户端界面与本地 Agent
 
 - 创建时间：2026-11-10 23:41（Asia/Shanghai）。
-- 状态：部分完成；已实现侧栏工作台、公开总览与搜索、本地关注自动提交/后台退避、目录迁移，以及资料/指标/版本、会话、Cookie和投稿扫描导出。下载、完整公共准入、档案备份和云盘仍待实施；已交付见 [工作台说明](../docs/client-workspace.md)、[本地关注接入](../docs/client-library.md) 与 [客户端发现](../docs/client-discovery.md)。
+- 状态：部分完成；已实现侧栏工作台、公开总览与搜索、本地关注自动提交/后台退避、目录迁移，以及资料/指标/版本、会话、Cookie和投稿扫描导出。本地下载已接入，尚有实机验收未完成。完整公共准入、档案备份和云盘仍待实施；已交付见 [工作台说明](../docs/client-workspace.md)、[本地关注接入](../docs/client-library.md) 与 [客户端发现](../docs/client-discovery.md)。
 - 目录与运行形态：客户端统一在 `client/` 下，`client/frontend/` 为浏览器界面；`client/agent/` 提供前端产物与同源本地 HTTP API，负责配置持久化、Cookie、同步、发现及任务。关闭网页不停止仍运行的 Agent；详见 [运行方式](../client/README.md#运行方式与协作关系) 与 [Agent 说明](../client/agent/README.md)。
 - 目标：多人共享公共服务器历史，个人关注保存在各自 Agent；本地库按标识合并资料、版本与指标，按需发现、申请公共跟踪及下载。服务器不保存谁关注谁，不建设用户注册登录。
 - 需求与设计：平台级 [PRD](../docs/PRD.md)、[客户端共同需求](../client/README.md)、[远程协作与身份设计](../docs/client-server-architecture.md)；现状与依赖见 [架构导航](../docs/architecture.md#module-navigation)。

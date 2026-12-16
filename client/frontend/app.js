@@ -3,6 +3,8 @@ import {stateLabel, progress, publishedAt, rangeLabel} from './view.mjs';
 import {initLibrary} from './library.js';
 import {initHistory} from './history.js';
 import {initNewUploads} from './new-uploads.js';
+import {initDownloads} from './downloads.js';
+import {initLocalVideos} from './local-videos.js';
 import {initNavigation} from './navigation.js';
 
 const $ = id => document.getElementById(id);
@@ -44,16 +46,21 @@ async function request(path, options = {}) {
 }
 async function api(path, options) { return (await request(path, options)).json(); }
 let navigation;
+const downloads=initDownloads(api,notify);
+const localVideos=initLocalVideos(api,downloads.custom);
 const libraryUI = initLibrary({api,notify,navigate:view=>navigation.navigate(view),onScan:id => {navigation.navigate('discovery');$('creator-input').value=id;setTimeout(()=>$('creator-input').focus(),0);}});
 const historyUI = initHistory({api,notify});
 const uploadsUI = initNewUploads({api,notify});
 navigation=initNavigation((view,route)=>{
+  localVideos.show(route);
   libraryUI.show(view,route).catch(error=>notify(error.message,true));
   if(view==='history')void historyUI.show();else historyUI.leave();
   if(view==='new-uploads')void uploadsUI.show();else uploadsUI.leave();
 });
 function buttons() {
-	libraryUI.setConnected(connected && online);
+  downloads.connect(connected && online);
+  localVideos.connect(connected && online);
+  libraryUI.setConnected(connected && online);
   historyUI.setConnected(connected && online,config?.configured);
   uploadsUI.setConnected(connected && online);
   const usable = connected && online && !busyAction;
