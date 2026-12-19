@@ -1,4 +1,4 @@
-// creator-videos.js 在 UP 详情内展示投稿，支持扫描、批量关注和逐条加入下载队列。
+// creator-videos.js 在 UP 详情内展示投稿，支持扫描、批量关注、逐条下载和本地回放。
 // 所有排序在 Agent 对完整已获取集合应用，未完成扫描持续显示部分结果。见 docs/client-catalog.md。
 // 批量仅确认成功后移除卡片，失败项保留并可随本页重试。见 docs/client-batch-follow.md。
 import {renderCards} from './cards.js';
@@ -40,29 +40,33 @@ export function initCreatorVideos({api,notify,onAdd,onChanged,onSyncSummaries,im
   function downloadAction(id,name){
     const button=document.createElement('button'),link=document.createElement('a'),error=document.createElement('small');
     button.type='button';button.className='card-download';button.title='按下载设置加入队列';
-    link.className='card-queued';link.href='#downloads';link.title='查看下载队列';
+    link.className='card-queued';
     error.className='card-download-error';error.setAttribute('role','alert');
     function paint(){
       const state=downloads.get(id);
-      button.hidden=Boolean(state?.queued);
+      const label=state?.local?'✓ 已下载':state?.queued;
+      button.hidden=Boolean(label);
       button.dataset.submitting=String(Boolean(state?.pending));
       button.disabled=!connected||working||Boolean(state?.pending);
       button.textContent=state?.pending?'加入中…':state?.error?'重试下载':'↓ 下载';
       button.setAttribute('aria-label',button.textContent+' '+(name||id));
-      link.hidden=!state?.queued;link.textContent=state?.queued||'';
+      link.hidden=!label;link.textContent=label||'';
+      link.href=state?.local?'#local/'+id:'#downloads';
+      link.title=state?.local?'打开本地回放':'查看下载队列';
+      link.setAttribute('aria-label',[label,name||id,link.title].join(' '));
       error.textContent=state?.error||'';error.hidden=!state?.error;
     }
     visibleDownloads.set(id,paint);paint();
     button.addEventListener('click',async()=>{
-      if(!connected||working||!uid||downloads.get(id)?.pending||downloads.get(id)?.queued)return;
-      const token=view;
-      downloads.set(id,{pending:true});paint();
+      if(!connected||working||!uid||button.hidden||downloads.get(id)?.pending)return;
+      const pending={pending:true};
+      downloads.set(id,pending);paint();
       try{
         const data=await quickDownload(api,id);
-        if(token!==view)return;
+        if(downloads.get(id)!==pending)return;
         downloads.set(id,{queued:data.existing?(data.status==='已暂停'?'已暂停':'已在队列'):'✓ 已加入'});
       }catch(e){
-        if(token!==view)return;
+        if(downloads.get(id)!==pending)return;
         downloads.set(id,{error:e.message||'未能加入下载队列'});
       }
       visibleDownloads.get(id)?.();
@@ -99,6 +103,14 @@ export function initCreatorVideos({api,notify,onAdd,onChanged,onSyncSummaries,im
     try{
       const data=await api(`/api/creator-videos/${owner}?`+new URLSearchParams({scope,sort,q,page:String(page),limit:String(pageLimits[$('creator-videos-size').value]||20)}));
       if(token!==sequence||owner!==uid)return;
+      // 列表本身没变时也要更新按钮。已发布的本地视频优先于迟到的入队应答。
+      const saved=new Set(data.downloaded);
+      for(const {id} of data.catalog.items){
+        if(saved.has(id)===Boolean(downloads.get(id)?.local))continue;
+        if(saved.has(id))downloads.set(id,{local:true});
+        else downloads.delete(id);
+        visibleDownloads.get(id)?.();
+      }
       render(data,force);$('creator-videos-error').hidden=true;lastRead=Date.now();
     }catch(error){if(token===sequence){$('creator-videos-error').textContent=error.message+' 已保留上次读取的结果。';$('creator-videos-error').hidden=false;}}
     finally{if(token===sequence){loading=false;$('creator-videos-loading').hidden=true;controls();}}

@@ -1,4 +1,4 @@
-// 本地视频页只读取已登记的投稿。卡片按当前页加载资料，楼中楼预览不访问平台。
+// 本地视频和 UP 投稿页只读取已登记的归档。按当前页检查媒体、读取卡片和楼中楼预览。
 // 协议与旧客户端兼容，见 docs/client-local-download.md。
 package download
 
@@ -60,6 +60,42 @@ func cardFor(a Archive) archiveCard {
 	}
 	card.Parts = len(m.Parts)
 	return card
+}
+
+// DownloadedVideos 按当前页的 BV 顺序返回至少有一个本地视频分 P 的投稿。
+// 仅在锁内取索引。评论任务可能失败或单独完成，不能用任务状态推断有无媒体。
+func (s *Service) DownloadedVideos(ctx context.Context, ids []string) []string {
+	s.mu.Lock()
+	archives := make([]Archive, 0, len(ids))
+	for _, id := range ids {
+		if a, ok := s.state.Archives[id]; ok && a.BV == id {
+			archives = append(archives, a)
+		}
+	}
+	s.mu.Unlock()
+
+	saved := make([]string, 0, len(archives))
+	for _, a := range archives {
+		if ctx.Err() != nil {
+			break
+		}
+		m, _, err := readArchive(a)
+		if err != nil {
+			continue
+		}
+		// 列表轮询只核对文件类型和大小，避免反复读取整个 MP4 计算摘要。
+		for _, p := range m.Parts {
+			if p.File == "" || p.Size <= 0 {
+				continue
+			}
+			st, err := os.Lstat(filepath.Join(a.Dir, p.File))
+			if err == nil && st.Mode().IsRegular() && st.Size() == p.Size {
+				saved = append(saved, a.BV)
+				break
+			}
+		}
+	}
+	return saved
 }
 
 // 不持有队列锁访问磁盘。某个目录被移走时仍显示该条目，其他卡片继续可用。

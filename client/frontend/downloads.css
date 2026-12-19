@@ -31,8 +31,14 @@
 #dl-rules{padding:15px 16px 12px;border:1px solid #dce5f5;border-radius:12px;background:#f8faff}
 #dl-rules legend{padding:0 6px;margin:0;color:#264a85}
 #dl-rules .dl-range{grid-template-columns:1fr 1.2fr 1fr;margin:0}
+#dl-rules .dl-range:has(#dl-count-field[hidden] + #dl-percent-field[hidden]){grid-template-columns:repeat(2,minmax(0,1fr))}
 #dl-like-help{grid-column:1/-1;color:#647998;font-size:12px;line-height:1.5;margin-top:-5px}
 #dl-priority{display:flex;align-items:center;align-self:end;min-height:40px;cursor:pointer}
+#dl-stop,#dl-stop label{display:flex;align-items:center}
+#dl-stop{gap:8px 20px;flex-wrap:wrap;margin-top:12px;padding-top:12px;border-top:1px solid #dce5f5}
+#dl-stop label:first-child{cursor:pointer;font-weight:600}
+#dl-stop input[type=number]{width:76px;padding:7px 8px}
+#dl-stop label:has(input:disabled){color:#647998}
 #dl-settings #dl-mode-help{background:#eaf1fe;color:#395b90;margin-top:12px}
 #dl-settings:has(#dl-mode option[value=full]:checked) #dl-mode-help{background:#fff3db;color:#8a5416}
 #dl-error{color:#ac4626}
@@ -86,6 +92,7 @@
  #dl-rules{padding:12px}
  #dl-rules .dl-range,#dl-conditions{grid-template-columns:repeat(2,minmax(0,1fr))}
  #dl-rules .dl-range>label:first-child{grid-column:1/-1}
+ #dl-size:has(:is(option[value=page],option[value=all]):checked){grid-column:1/-1}
  #dl-rules input:not([type=checkbox]),#dl-rules select{padding:9px 6px}
  #dl-priority{min-height:30px}
  .dl-dialog .dl-picks{display:flex;flex-wrap:wrap;gap:5px}

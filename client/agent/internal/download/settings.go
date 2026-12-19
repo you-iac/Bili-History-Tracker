@@ -25,18 +25,22 @@ type Settings struct {
 
 // CommentRule 只筛选主楼。Limit 沿用旧配置的 hot_limit 字段，现也适用于按时间排序。
 type CommentRule struct {
-	Mode        string `json:"comment_mode"`
-	LimitMode   string `json:"limit_mode"`
-	Limit       int    `json:"hot_limit"`
-	Percent     int    `json:"percent"`
-	ReplyFilter string `json:"reply_filter"`
-	MinLikes    int64  `json:"min_likes"`
-	ReplyMode   string `json:"reply_mode"`
-	RootsFirst  bool   `json:"roots_first"`
+	Mode           string `json:"comment_mode"`
+	LimitMode      string `json:"limit_mode"`
+	Limit          int    `json:"hot_limit"`
+	Percent        int    `json:"percent"`
+	ReplyFilter    string `json:"reply_filter"`
+	MinLikes       int64  `json:"min_likes"`
+	ReplyMode      string `json:"reply_mode"`
+	RootsFirst     bool   `json:"roots_first"`
+	SmartStop      bool   `json:"smart_stop"`
+	EmptyPageLimit int    `json:"empty_page_limit"`
 }
 
+const defaultEmptyPageLimit = 3
+
 func defaultRule() CommentRule {
-	return CommentRule{Mode: "hot", LimitMode: "count", Limit: 100, Percent: 30, ReplyFilter: "any", MinLikes: 10, ReplyMode: "preview", RootsFirst: true}
+	return CommentRule{Mode: "hot", LimitMode: "count", Limit: 100, Percent: 30, ReplyFilter: "any", MinLikes: 10, ReplyMode: "preview", RootsFirst: true, EmptyPageLimit: defaultEmptyPageLimit}
 }
 
 func defaults() Settings {
@@ -65,6 +69,9 @@ func (v Settings) validate() error {
 }
 
 func (v CommentRule) validate() error {
+	if v.EmptyPageLimit < 1 || v.EmptyPageLimit > 1000 {
+		return errors.New("智能停止的连续页数应为 1 至 1000")
+	}
 	if v.LimitMode != "count" && v.LimitMode != "percent" && v.LimitMode != "all" && v.LimitMode != "page" {
 		return errors.New("主评论范围无效")
 	}
@@ -131,6 +138,13 @@ func (o Options) rule() CommentRule {
 	if v.LimitMode != "percent" {
 		v.Percent = 0
 	}
+	// 完整核对和百分比都需要整个主列表。无效的选项不参与队列去重。
+	if v.Mode == "full" || v.LimitMode == "page" || v.LimitMode == "percent" {
+		v.SmartStop = false
+	}
+	if !v.SmartStop {
+		v.EmptyPageLimit = 0
+	}
 	if v.ReplyMode == "none" || v.ReplyMode == "preview" {
 		v.RootsFirst = false
 	}
@@ -153,6 +167,7 @@ var help = map[string]string{
 	"comment_mode": "hot 按平台热度，recent 按最新，full 完整核对全部主楼和回复（忽略筛选与上限）。",
 	"limit_mode":   "先按点赞和回复条件筛选主楼。count 取前 hot_limit 条（1–1000），percent 读完所有主楼再取符合条件的前 percent %（1–100，向上取整），page 只读首页，all 不限。",
 	"min_likes":    "主楼最低点赞数，含边界。0 不限，1 仅有赞，10 表示至少 10 赞。",
+	"smart_stop":   "默认关闭。开启后，连续 empty_page_limit 页（1–1000，默认 3）无新增匹配主评论时停止翻页，可能漏掉后面的匹配项。仅 count 和 all 生效，完整核对除外。分页异常独立重试 3 次。",
 	"reply_filter": "any 不限，with 只要有回复的主楼，without 只要无回复的主楼。",
 	"reply_mode":   "none 只存主楼，preview 随列表保存回复，page 逐楼请求第一页，all 逐楼请求全部。roots_first=true 在额外请求回复前优先保存所有入选主楼。",
 	"_comment":     "可在顶层 _comment 中保留自定义说明。请使用标准 JSON，勿填入 Cookie 或密钥。",
@@ -220,8 +235,15 @@ func (s *Service) publishSettings(doc document, v Settings) error {
 	}
 	v.Root = filepath.Clean(v.Root)
 	doc["downloads"], _ = json.Marshal(v)
-	if doc["_help"] == nil {
-		doc["_help"], _ = json.Marshal(help)
+	// 保存旧版配置时补充新说明，不改写用户已有的注释。
+	notes := map[string]string{}
+	if doc["_help"] == nil || json.Unmarshal(doc["_help"], &notes) == nil && notes != nil {
+		for key, value := range help {
+			if _, ok := notes[key]; !ok {
+				notes[key] = value
+			}
+		}
+		doc["_help"], _ = json.Marshal(notes)
 	}
 	b, e := json.MarshalIndent(doc, "", "  ")
 	if e != nil || len(b)+1 > 64<<10 {

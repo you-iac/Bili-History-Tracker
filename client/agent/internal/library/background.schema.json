@@ -25,7 +25,9 @@
         "reply_filter": {"enum":["any","with","without"],"default":"any"},
         "min_likes": {"type":"integer","minimum":0,"maximum":2147483647,"default":10,"description":"最低主评论点赞数，包含该值，0 不限"},
         "reply_mode": {"enum":["none","preview","page","all"],"default":"preview"},
-        "roots_first": {"type":"boolean","default":true,"description":"在额外请求楼中楼前保存全部入选主楼"}
+        "roots_first": {"type":"boolean","default":true,"description":"在额外请求楼中楼前保存全部入选主楼"},
+        "smart_stop": {"type":"boolean","default":false,"description":"按条数或全部符合条件时，连续多页没有新增匹配主评论就停止。完整核对不生效。"},
+        "empty_page_limit": {"type":"integer","minimum":1,"maximum":1000,"default":3,"description":"智能停止所需的连续无新增匹配页数，异常重试不计入"}
       },
       "not":{"required":["video","comments","danmaku"],"properties":{"video":{"const":false},"comments":{"const":false},"danmaku":{"const":false}}}
     },

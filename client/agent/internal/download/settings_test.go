@@ -71,11 +71,16 @@ func TestQuickHotBudget(t *testing.T) {
 	body, _ := json.Marshal(cfg)
 	call("PUT", "downloads/settings", string(body), 200)
 	call("PUT", "downloads/settings", `{"hot_limit":0}`, 400)
+	call("PUT", "downloads/settings", `{"smart_stop":true,"empty_page_limit":4}`, 200)
+	call("PUT", "downloads/settings", `{"empty_page_limit":0}`, 400)
 	call("POST", "downloads/quick", `{"BV":"BV17x411w7KC"}`, 200)
 	if len(s.state.Tasks) != 1 || s.state.Tasks[0].HotLimit != 3 || len(s.state.Tasks[0].Items) != 1 {
 		t.Fatal(s.state.Tasks)
 	}
-	call("PUT", "downloads/settings", `{"hot_limit":1}`, 200)
+	call("PUT", "downloads/settings", `{"hot_limit":1,"smart_stop":false}`, 200)
+	if rule := s.state.Tasks[0].rule(); !rule.SmartStop || rule.EmptyPageLimit != 4 {
+		t.Fatal("入队规则没有冻结", rule)
+	}
 	ctx, cancel := context.WithCancel(t.Context())
 	stopped := make(chan struct{})
 	go func() { defer close(stopped); s.Run(ctx) }()
@@ -135,11 +140,18 @@ func TestCombinedDownloadSettings(t *testing.T) {
 	}
 	v.MinLikes = 0
 	v.ReplyMode = "none"
+	if v.SmartStop || v.EmptyPageLimit != 3 {
+		t.Fatal("旧配置应默认关闭智能停止，页数为 3", v)
+	}
+	v.SmartStop, v.EmptyPageLimit = true, 8
 	if err = s.writeSettings(v); err != nil {
 		t.Fatal(err)
 	}
 	file := filepath.Join(dir, "config.json")
 	root, e := readDocument(file)
+	if !strings.Contains(string(root["_help"]), "smart_stop") {
+		t.Fatal("缺少智能停止说明")
+	}
 	if e != nil || !strings.Contains(string(root["new_uploads"]), "false") || !strings.Contains(string(root["_help"]), "min_likes") || string(root["_comment"]) != `"我的配置"` {
 		t.Fatal(e)
 	}
@@ -149,7 +161,7 @@ func TestCombinedDownloadSettings(t *testing.T) {
 	if got, err := s.readSettings(); err != nil || got != v {
 		t.Fatal(got, err)
 	}
-	for _, bad := range []string{`{"percent":0}`, `{"min_likes":null}`, `{"percent":101}`, `{"min_likes":-1}`, `{"reply_mode":"bad"}`, `{"reply_filter":"yes"}`, `{"limit_mode":"other"}`, `{"min_likes":0,"min_likes":10}`, `{"min_like":3}`} {
+	for _, bad := range []string{`{"empty_page_limit":0}`, `{"empty_page_limit":1001}`, `{"empty_page_limit":1.5}`, `{"smart_stop":"yes"}`, `{"percent":0}`, `{"min_likes":null}`, `{"percent":101}`, `{"min_likes":-1}`, `{"reply_mode":"bad"}`, `{"reply_filter":"yes"}`, `{"limit_mode":"other"}`, `{"min_likes":0,"min_likes":10}`, `{"min_like":3}`} {
 		if _, err := decodeSettings([]byte(bad)); err == nil {
 			t.Fatal(bad)
 		}

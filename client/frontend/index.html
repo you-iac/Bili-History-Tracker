@@ -141,6 +141,10 @@
 <label>回复条件<select id="dl-reply-filter"><option value="any">不限</option><option value="with">仅有回复</option><option value="without">仅无回复</option></select></label>
 <small id="dl-like-help">0 不限，1 仅有赞，10 保留 10 赞及以上。只筛选主评论。</small>
 </div>
+<div id="dl-stop">
+<label><input type="checkbox" id="dl-smart-stop" aria-describedby="dl-mode-help">智能停止翻页</label>
+<label>连续<input type="number" min="1" max="1000" value="3" required id="dl-empty-page-limit" aria-label="连续无新增匹配的页数">页无新增匹配时停止</label>
+</div>
 <div id="dl-threads" class="dl-fields">
 <label id="dl-reply-field">楼中楼保存范围<select id="dl-reply-mode"><option value="none">仅主评论</option><option value="preview">随附回复 · 无额外请求</option><option value="page">每楼第一页</option><option value="all">每楼全部回复</option></select></label>
 <label id="dl-priority"><input type="checkbox" id="dl-roots-first">优先保存主评论</label>

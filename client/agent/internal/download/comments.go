@@ -10,7 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"strconv"
+	"strings"
 )
 
 type reply struct {
@@ -49,8 +49,12 @@ type thread struct {
 }
 
 // 中断后从同一轮的已存主楼恢复名额和待补楼层。只保留 ID 和计数。
-func resumeRoots(db *sql.DB, run string, expand bool) (map[int64]bool, []thread, error) {
+func resumeRoots(db *sql.DB, run string, expand bool, gaps []string) (map[int64]bool, []thread, error) {
 	seen := map[int64]bool{}
+	retry := make(map[string]bool, len(gaps))
+	for _, id := range gaps {
+		retry[id] = true
+	}
 	rows, err := db.Query(`WITH saved AS (
         SELECT root,count(*) n FROM records WHERE scope='评论' AND root<>'0' AND seen=? GROUP BY root
     )
@@ -73,7 +77,8 @@ func resumeRoots(db *sql.DB, run string, expand bool) (map[int64]bool, []thread,
 			if err = json.Unmarshal(data, &root); err != nil {
 				return nil, nil, err
 			}
-			if root.Replies > saved {
+			// 主楼给出的回复数可能低于楼中楼接口，已知有缺口的楼层仍要重读。
+			if root.Replies > saved || retry[root.ID] {
 				pending = append(pending, root)
 			}
 		}
@@ -102,6 +107,9 @@ func stageRoots(db *sql.DB, batch [][]Record) error {
 }
 
 func selectRoots(db *sql.DB, n int, emit func([]Record) error) error {
+	if n == 0 {
+		return emit(nil)
+	}
 	for start := 0; start < n; start += 100 {
 		rows, err := db.Query("SELECT data FROM candidates WHERE rowid>? AND rowid<=? ORDER BY rowid", start, min(start+100, n))
 		if err != nil {
@@ -137,18 +145,20 @@ func (s *Service) comments(ctx context.Context, t *Task, i int, cookie string, k
 	it, v := &t.Items[i], t.rule()
 	aid := number(t.Info.Aid)
 	expand := v.ReplyMode == "page" || v.ReplyMode == "all"
-	seen, pending, err := resumeRoots(db, t.ID, expand)
+	seen, pending, err := resumeRoots(db, t.ID, expand, it.ReplyGaps)
 	if err != nil {
 		return err
 	}
-	it.Gaps = 0
+	it.Gaps, it.Outcome, it.Message = 0, "", ""
+	var gaps []string
 	drain := func() error {
 		for _, root := range pending {
 			if err := s.replies(ctx, cookie, k, aid, t.Info.Owner.Mid, root, v.ReplyMode == "all", save); err != nil {
-				if err != incomplete {
+				if _, ok := err.(pageIssue); !ok {
 					return err
 				}
 				it.Gaps++
+				gaps = append(gaps, root.ID)
 			}
 		}
 		pending = nil
@@ -171,26 +181,62 @@ func (s *Service) comments(ctx context.Context, t *Task, i int, cookie string, k
 		}
 		return nil
 	}
+	var notes []string
 	if !it.RootsDone {
-		if err = s.mainPages(ctx, t, i, cookie, k, db, seen, emit); err != nil {
+		err = s.mainPages(ctx, t, i, cookie, k, db, seen, emit)
+		if issue, ok := err.(pageIssue); ok {
+			// 后续可手动重试。保留已提交的主楼，并继续补齐它们的楼中楼。
+			it.Outcome = "partial"
+			notes = append(notes, fmt.Sprintf("主评论%s，已重试 %d 次", issue, commentPageRetries))
+			if v.LimitMode == "percent" && it.Roots > 0 {
+				notes = append(notes, "比例暂按已读匹配项计算")
+			}
+		} else if err != nil {
 			return err
+		} else {
+			it.RootsDone = true
 		}
-		it.RootsDone = true
-		if err = s.progress(t, i); err != nil {
+		// 主列表分页异常时手动重试从首页开始，按同一任务已保存的 ID 去重。
+		if err = s.checkpoint(t, i, ""); err != nil {
 			return err
 		}
 	}
-	empty := ""
-	if _, err = s.checkpoint(t.ID, &empty); err != nil {
-		return err
+	if v.SmartStop && it.RootsDone && it.EmptyPages >= v.EmptyPageLimit {
+		it.Outcome = "smart_stop"
+		notes = append(notes, fmt.Sprintf("连续 %d 页无新增匹配主评论，已按设置停止翻页", it.EmptyPages))
 	}
 	if err = drain(); err != nil {
 		return err
 	}
+	it.ReplyGaps = gaps
 	if it.Gaps > 0 {
-		it.Message = fmt.Sprintf("%d 个楼层的回复不完整，已保留可见内容，未核对消失", it.Gaps)
+		it.Outcome = "partial"
+		notes = append(notes, fmt.Sprintf("%d 个楼层的回复重试 %d 次后仍不完整", it.Gaps, commentPageRetries))
 	}
+	if it.Outcome == "partial" {
+		if it.Count > 0 {
+			notes = append(notes, "已保留读取结果，未核对消失")
+		} else {
+			notes = append(notes, "本次未保存评论，未核对消失")
+		}
+	}
+	it.Message = strings.Join(notes, "。")
 	return nil
+}
+
+func (r reply) group(owner int64, preview bool) []Record {
+	if len(r.Replies) > 0 && r.Rcount == 0 {
+		r.Rcount = int64(len(r.Replies))
+	}
+	group := []Record{r.record(owner)}
+	if preview {
+		for _, child := range r.Replies {
+			if child.Rpid > 0 && child.Root == r.Rpid {
+				group = append(group, child.record(owner))
+			}
+		}
+	}
+	return group
 }
 
 func (s *Service) mainPages(ctx context.Context, t *Task, i int, cookie string, k bilibili.Keys, db *sql.DB, seen map[int64]bool, emit func([]Record) error) error {
@@ -198,7 +244,7 @@ func (s *Service) mainPages(ctx context.Context, t *Task, i int, cookie string, 
 	if v.LimitMode == "count" && it.Roots >= v.Limit {
 		return nil
 	}
-	offset, _ := s.checkpoint(t.ID, nil)
+	offset := s.commentCursor(t.ID)
 	percent := v.LimitMode == "percent"
 	if percent {
 		// 临时表随连接关闭而销毁，未选完前的重试须从首页重新计算分母。
@@ -208,90 +254,73 @@ func (s *Service) mainPages(ctx context.Context, t *Task, i int, cookie string, 
 		offset = ""
 	}
 	if offset == "" {
-		it.Scanned, it.Matched = 0, 0
+		it.Scanned, it.Matched, it.EmptyPages = 0, 0, 0
 	}
 	mode := "2"
 	if v.Mode == "hot" {
 		mode = "3"
 	}
 	resumed := offset != ""
-	visited := map[string]bool{}
 	checked := map[int64]bool{}
 	for p := 0; p < 100000; p++ {
-		visited[offset] = true
 		q := url.Values{"type": {"1"}, "oid": {number(t.Info.Aid)}, "mode": {mode}, "pagination_str": {fmt.Sprintf(`{"offset":%q}`, offset)}, "plat": {"1"}, "web_location": {"1315875"}}
-		var data struct {
-			Replies json.RawMessage
-			Top     struct{ Upper *reply }
-			Cursor  *struct {
-				Is_end           *bool
-				All_count        *int64
-				Pagination_reply struct{ Next_offset string }
-			}
-		}
-		if err := s.api.DownloadJSON(ctx, "/x/v2/reply/wbi/main", q, cookie, k, &data); err != nil {
-			return err
-		}
-		if data.Cursor == nil || data.Cursor.Is_end == nil {
-			return incomplete
-		}
-		end := *data.Cursor.Is_end
-		top := data.Top.Upper
-		var replies []reply
-		// 平台可用 null 表示空列表。缺字段或首屏声称有评论却返回空结果时不能算成功。
-		if (len(data.Replies) == 0 && top == nil) || (len(data.Replies) > 0 && json.Unmarshal(data.Replies, &replies) != nil) {
-			return errors.New("评论接口未返回有效的主评论列表")
-		}
-		emptyButExpected := end && it.Scanned == 0 && data.Cursor.All_count != nil && *data.Cursor.All_count > 0
-		if len(replies) == 0 && top == nil && ((!end && string(data.Replies) == "null") || emptyButExpected) {
-			return errors.New("评论接口的数量与列表不一致，已跳过消失核对")
-		}
-		if top != nil && (v.Mode != "hot" || end && len(replies) == 0 && it.Scanned == 0) {
-			replies = append([]reply{*top}, replies...)
-		}
+		// 同页重试共享去重结果。用筛选前的新 ID 判断翻页进展，筛选后的新增数只用于智能停止。
+		scannedBefore, matchedBefore := it.Scanned, it.Matched
 		var batch []Record
 		var staged [][]Record
 		selected := it.Roots
-		for _, r := range replies {
-			if r.Rpid <= 0 || r.Root != 0 {
-				return incomplete
+		var end bool
+		var next string
+		pageErr := retryCommentPage(ctx, func() error {
+			page, err := s.readMainPage(ctx, q, cookie, k, v.Mode == "hot", it.Scanned == 0)
+			if err != nil {
+				return err
 			}
-			if checked[r.Rpid] || resumed && seen[r.Rpid] {
-				continue
-			}
-			checked[r.Rpid] = true
-			it.Scanned++
-			if !v.matches(r) {
-				continue
-			}
-			it.Matched++
-			if seen[r.Rpid] {
-				continue
-			}
-			if top != nil && top.Rpid == r.Rpid {
-				r.Reply_control.Is_up_top = true
-			}
-			if len(r.Replies) > 0 && r.Rcount == 0 {
-				r.Rcount = int64(len(r.Replies))
-			}
-			group := []Record{r.record(t.Info.Owner.Mid)}
-			if v.ReplyMode == "preview" {
-				for _, child := range r.Replies {
-					if child.Rpid > 0 && child.Root == r.Rpid {
-						group = append(group, child.record(t.Info.Owner.Mid))
-					}
+			end, next = page.end || v.LimitMode == "page", page.next
+			for _, r := range page.roots {
+				if checked[r.Rpid] || resumed && seen[r.Rpid] {
+					continue
+				}
+				checked[r.Rpid] = true
+				it.Scanned++
+				if !v.matches(r) {
+					continue
+				}
+				it.Matched++
+				if seen[r.Rpid] {
+					continue
+				}
+				if page.topID == r.Rpid {
+					r.Reply_control.Is_up_top = true
+				}
+				group := r.group(t.Info.Owner.Mid, v.ReplyMode == "preview")
+				if percent {
+					staged = append(staged, group)
+					continue
+				}
+				batch = append(batch, group...)
+				selected++
+				if v.LimitMode == "count" && selected >= v.Limit {
+					end = true
+					break
 				}
 			}
-			if percent {
-				staged = append(staged, group)
-				continue
+			if !end {
+				if next == "" {
+					return pageIssue("缺少下一页游标")
+				}
+				// 平台可能复用同一游标返回不同内容，游标只用于构造下一次请求。
+				if it.Scanned == scannedBefore {
+					if len(page.roots) == 0 {
+						return pageIssue("分页返回空列表")
+					}
+					return pageIssue("分页内容重复")
+				}
 			}
-			batch = append(batch, group...)
-			selected++
-			if v.LimitMode == "count" && selected >= v.Limit {
-				end = true
-				break
-			}
+			return nil
+		})
+		if _, ok := pageErr.(pageIssue); pageErr != nil && !ok {
+			return pageErr
 		}
 		if percent {
 			if err := stageRoots(db, staged); err != nil {
@@ -303,66 +332,32 @@ func (s *Service) mainPages(ctx context.Context, t *Task, i int, cookie string, 
 		} else if err := emit(batch); err != nil {
 			return err
 		}
-		if end || v.LimitMode == "page" {
+		if end || pageErr != nil {
 			if percent {
+				// 异常结束也要在销毁临时表前保留当前比例；重试时重新计算，只补不足的部分。
 				n := max(0, (it.Matched*v.Percent+99)/100-it.Roots)
-				if n == 0 {
-					return emit(nil)
+				if err := selectRoots(db, n, emit); err != nil {
+					return err
 				}
-				return selectRoots(db, n, emit)
 			}
-			return nil
+			return pageErr
 		}
-		next := data.Cursor.Pagination_reply.Next_offset
-		if next == "" || visited[next] {
-			// 错误游标不能成为下次重试的起点，保留本轮已提交记录并从首页重新去重。
-			empty := ""
-			if _, err := s.checkpoint(t.ID, &empty); err != nil {
-				return err
+		if v.SmartStop {
+			if it.Matched == matchedBefore {
+				it.EmptyPages++
+				if it.EmptyPages >= v.EmptyPageLimit {
+					return nil
+				}
+			} else {
+				it.EmptyPages = 0
 			}
-			return incomplete
 		}
 		if !percent {
-			if _, err := s.checkpoint(t.ID, &next); err != nil {
+			if err := s.checkpoint(t, i, next); err != nil {
 				return err
 			}
 		}
 		offset = next
 	}
-	return incomplete
-}
-
-// 楼层计数滞后时只标记该楼覆盖不全。网络、账号和本地写入错误仍中止本项并允许重试。
-func (s *Service) replies(ctx context.Context, cookie string, k bilibili.Keys, aid string, owner int64, root thread, all bool, save func([]Record) error) error {
-	ids := map[int64]bool{}
-	for n := 1; n <= 100000; n++ {
-		var page struct {
-			Replies []reply
-			Page    struct{ Count int64 }
-		}
-		q := url.Values{"oid": {aid}, "type": {"1"}, "root": {root.ID}, "pn": {strconv.Itoa(n)}, "ps": {"20"}}
-		if err := s.api.DownloadJSON(ctx, "/x/v2/reply/reply", q, cookie, k, &page); err != nil {
-			return err
-		}
-		var batch []Record
-		for _, r := range page.Replies {
-			if r.Rpid <= 0 || number(r.Root) != root.ID {
-				return incomplete
-			}
-			if !ids[r.Rpid] {
-				ids[r.Rpid] = true
-				batch = append(batch, r.record(owner))
-			}
-		}
-		if len(batch) == 0 {
-			return incomplete
-		}
-		if err := save(batch); err != nil {
-			return err
-		}
-		if !all || int64(len(ids)) >= max(root.Replies, page.Page.Count) {
-			return nil
-		}
-	}
-	return incomplete
+	return errors.New("主评论页数超过安全上限")
 }

@@ -156,6 +156,10 @@ func (s *Service) process(ctx context.Context, t *Task, i int, cookie string, k 
 	if e != nil {
 		return e
 	}
+	if it.Outcome == "partial" && it.Count == 0 {
+		// 本轮没有产出时，保留上一次归档的范围和更新时间。
+		return nil
+	}
 	s.files.Lock()
 	locked = true
 	latest, e := manifest(t.Dir)
@@ -175,10 +179,10 @@ func (s *Service) process(ctx context.Context, t *Task, i int, cookie string, k 
 			latest.CommentScope = "本次未返回可见主评论"
 		} else if it.Outcome == "filtered" {
 			latest.CommentScope = fmt.Sprintf("本次读取 %d 条主评论，均不符合筛选条件", it.Scanned)
-		} else if t.Full && it.Gaps == 0 {
+		} else if t.Full && it.Outcome != "partial" && it.Gaps == 0 {
 			latest.CommentScope = "完整核对"
 		}
-		if it.Gaps > 0 {
+		if it.Outcome == "partial" || it.Outcome == "smart_stop" {
 			latest.CommentScope += "，" + it.Message
 		}
 	}
@@ -294,7 +298,7 @@ func (s *Service) media(ctx context.Context, t *Task, i int, p Part, m *Manifest
 	if e = s.mediaStage(t, i, stageVerify); e != nil {
 		return e
 	}
-	b, e := exec.CommandContext(ctx, probe, "-v", "error", "-show_entries", "stream=codec_type,codec_name,height:format=duration,format_name", "-of", "json", dest).Output()
+	b, e := probeCommand(ctx, probe, dest).Output()
 	var data struct {
 		Streams []struct {
 			Codec_type, Codec_name string

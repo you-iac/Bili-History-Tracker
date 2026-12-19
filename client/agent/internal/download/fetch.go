@@ -163,14 +163,17 @@ func (s *Service) collect(ctx context.Context, t *Task, i int, cookie string, k 
 		return e
 	}
 	// 空结果仅描述本次可见范围，不能据此把此前整个评论区或弹幕池标成消失。
-	if it.Count == 0 {
+	if it.Count == 0 && it.Outcome == "" {
 		it.Outcome = "empty"
 		if it.Kind == "评论" && it.Scanned > 0 && it.Matched == 0 {
 			it.Outcome = "filtered"
 		}
 	}
-	if e = finish(db, t.ID, scope, t.Account, t.Full && it.Gaps == 0 && it.Count > 0); e != nil {
-		return e
+	// 分页未取全时保持本轮可续作，避免手动重试成功后被已结算标记挡住。
+	if it.Outcome != "partial" {
+		if e = finish(db, t.ID, scope, t.Account, t.Full && it.Gaps == 0 && it.Count > 0); e != nil {
+			return e
+		}
 	}
 	return db.QueryRow("SELECT count(*) FILTER(WHERE kind='新增'),count(*) FILTER(WHERE kind IN ('已删除','已消失','已不可见')),count(*) FILTER(WHERE kind='恢复') FROM change_events WHERE run=? AND scope=?", t.ID, scope).Scan(&it.Added, &it.Missing, &it.Restored)
 }

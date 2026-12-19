@@ -50,7 +50,9 @@ type Item struct {
 	Status, Message                           string
 	Count, Added, Missing, Restored, Segments int
 	Roots, Scanned, Matched, Gaps             int
-	RootsDone                                 bool `json:",omitempty"`
+	RootsDone                                 bool     `json:",omitempty"`
+	EmptyPages                                int      `json:",omitempty"`
+	ReplyGaps                                 []string `json:",omitempty"`
 	Bytes                                     int64
 	Stage                                     string       `json:",omitempty"`
 	Attempt                                   int          `json:",omitempty"`
@@ -250,6 +252,10 @@ func (s *Service) enqueue(o Options, v Info, account string, quick bool) (submis
 			if !o.Comments {
 				return errors.New("请启用评论下载")
 			}
+			// 旧版单次下载请求没有智能停止选项。
+			if !o.Rule.SmartStop && o.Rule.EmptyPageLimit == 0 {
+				o.Rule.EmptyPageLimit = defaultEmptyPageLimit
+			}
 			if e := o.Rule.validate(); e != nil {
 				return e
 			}
@@ -356,24 +362,25 @@ func (s *Service) control(id, action string) error {
 	})
 }
 
-// checkpoint 在当前批次落库后推进。主楼优先时，待补回复可由同一轮主楼恢复。
-func (s *Service) checkpoint(id string, next *string) (string, error) {
+func (s *Service) commentCursor(id string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if next != nil {
+	return s.state.Cursors[id]
+}
+
+// 连续空页数与下次请求的游标一起持久化，防止暂停后重复计入上一页。
+func (s *Service) checkpoint(t *Task, i int, next string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if next == "" {
+		delete(s.state.Cursors, t.ID)
+	} else {
 		if s.state.Cursors == nil {
 			s.state.Cursors = map[string]string{}
 		}
-		if *next == "" {
-			delete(s.state.Cursors, id)
-		} else {
-			s.state.Cursors[id] = *next
-		}
-		if e := s.save(); e != nil {
-			return "", e
-		}
+		s.state.Cursors[t.ID] = next
 	}
-	return s.state.Cursors[id], nil
+	return s.progressLocked(t, i)
 }
 
 // Run 在 Agent 生命周期内领取任务，分页事务和已完成子项可跨重启复用。
@@ -426,6 +433,9 @@ func (s *Service) Run(ctx context.Context) {
 func (s *Service) progress(t *Task, i int) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.progressLocked(t, i)
+}
+func (s *Service) progressLocked(t *Task, i int) error {
 	for j := range s.state.Tasks {
 		p := &s.state.Tasks[j]
 		if p.ID == t.ID {
@@ -509,10 +519,10 @@ func (s *Service) execute(ctx context.Context, t *Task, tools string, configErr 
 				if e != nil {
 					item.Status = "失败"
 					item.Message = e.Error()
-				} else {
-					if item.Status != "已复用" {
-						item.Status = "完成"
-					}
+				} else if item.Outcome == "partial" {
+					item.Status = "部分完成"
+				} else if item.Status != "已复用" {
+					item.Status = "完成"
 				}
 				if s.progress(t, i) != nil {
 					stop()
@@ -522,16 +532,18 @@ func (s *Service) execute(ctx context.Context, t *Task, tools string, configErr 
 		}()
 	}
 	wg.Wait()
-	ok := 0
+	ok, partial := 0, false
 	for _, item := range t.Items {
 		if item.Status == "完成" || item.Status == "已复用" {
 			ok++
+		} else if item.Status == "部分完成" {
+			partial = true
 		}
 	}
 	t.Status = "部分完成"
 	if ok == len(t.Items) {
 		t.Status = "完成"
-	} else if ok == 0 {
+	} else if ok == 0 && !partial {
 		t.Status = "失败"
 	}
 }

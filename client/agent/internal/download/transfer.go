@@ -187,7 +187,7 @@ func (s *Service) mediaStage(t *Task, i int, stage string) error {
 
 func ytCommand(ctx context.Context, yt, ff, jar, dest string, t *Task, p Part) *exec.Cmd {
 	filter := "[height<=?" + strconv.Itoa(t.Height) + "]"
-	cmd := exec.CommandContext(ctx, yt, "--ignore-config", "--no-plugin-dirs", "--no-playlist", "--no-cache-dir",
+	cmd := mediaCommand(ctx, yt, "--ignore-config", "--no-plugin-dirs", "--no-playlist", "--no-cache-dir",
 		"--cookies", jar, "--ffmpeg-location", ff, "--merge-output-format", "mp4",
 		"--socket-timeout", "20", "--retries", "0", "--fragment-retries", "0", "--extractor-retries", "0", "--abort-on-unavailable-fragments",
 		"--newline", "--no-color", "--progress-template", "download:BHT_TRACK %(info.vcodec)s %(info.acodec)s %(progress.status)s",
@@ -196,6 +196,10 @@ func ytCommand(ctx context.Context, yt, ff, jar, dest string, t *Task, p Part) *
 	cmd.Dir = filepath.Dir(dest)
 	cmd.WaitDelay = 2 * time.Second
 	return cmd
+}
+
+func probeCommand(ctx context.Context, probe, dest string) *exec.Cmd {
+	return mediaCommand(ctx, probe, "-v", "error", "-show_entries", "stream=codec_type,codec_name,height:format=duration,format_name", "-of", "json", dest)
 }
 
 func (s *Service) transfer(ctx context.Context, t *Task, i int, cmd *exec.Cmd) (bool, error) {

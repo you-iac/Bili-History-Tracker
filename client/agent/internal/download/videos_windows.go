@@ -1,12 +1,22 @@
-// Windows 使用系统视频目录，兼容用户重定向。
+// Windows 使用系统视频目录，兼容用户重定向，并在后台启动媒体工具。
 package download
 
 import (
+	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"syscall"
 	"unsafe"
 )
+
+// GUI 主程序没有可继承的控制台。禁止为媒体工具另开终端，保留队列的输出管道和取消信号。
+func mediaCommand(ctx context.Context, path string, args ...string) *exec.Cmd {
+	const createNoWindow = 0x08000000 // Win32 CREATE_NO_WINDOW
+	cmd := exec.CommandContext(ctx, path, args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNoWindow, HideWindow: true}
+	return cmd
+}
 
 // 只把本机固定盘中与用户视频目录同路径的工具目录作为建议，用户保存后才执行。
 func suggestTools() string {

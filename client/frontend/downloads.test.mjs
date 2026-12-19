@@ -21,6 +21,17 @@ test('任务展示冻结的筛选规则，完整核对与仅无回复不显示�
   assert.equal(downloadSummary({...v,comment_mode:'full'}),'完整核对 · 主楼优先');
 });
 
+test('智能停止只在适用范围展示，分页中断不能显示为正常读完',()=>{
+  const v={comments:true,comment_mode:'hot',limit_mode:'all',smart_stop:true,empty_page_limit:4};
+  assert.match(downloadSummary(v),/连续 4 页/);
+  assert.match(taskScope({Comments:true,Rule:{...v,limit_mode:'count',hot_limit:50}}),/连续 4 页/);
+  for(const change of [{smart_stop:false},{limit_mode:'percent'},{limit_mode:'page'},{comment_mode:'full'}]){
+    assert.doesNotMatch(downloadSummary({...v,...change}),/连续/);
+  }
+  assert.equal(itemResult({Kind:'评论',Outcome:'partial',Count:0},'部分完成').status,'部分完成');
+  assert.equal(itemResult({Kind:'评论',Outcome:'smart_stop',Count:0},'完成').label,'已按设置停止');
+});
+
 test('同 BV 折叠历史，只按当前状态筛选，保留活动队列顺序',()=>{
   const tasks=[
     {ID:'new',BV:'b',Created:10,Status:'等待中'},

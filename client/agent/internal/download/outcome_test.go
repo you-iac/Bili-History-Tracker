@@ -25,8 +25,8 @@ func TestEmptyOutcomes(t *testing.T) {
 	for _, tc := range []struct{ name, kind, data, want string }{
 		{"no_comments", "评论", `{"cursor":{"is_end":true},"replies":null}`, "empty"},
 		{"filter", "评论", `{"cursor":{"is_end":true},"replies":[{"rpid":7,"like":2}]}`, "filtered"},
-		{"missing_list", "评论", `{"cursor":{"is_end":true}}`, "error"},
-		{"inconsistent", "评论", `{"cursor":{"is_end":true,"all_count":6},"replies":[]}`, "error"},
+		{"missing_list", "评论", `{"cursor":{"is_end":true}}`, "partial"},
+		{"inconsistent", "评论", `{"cursor":{"is_end":true,"all_count":6},"replies":[]}`, "partial"},
 		{"no_dm", "弹幕", "", "empty"},
 		{"invalid_dm", "弹幕", `{"code":-400}`, "error"},
 	} {
@@ -91,7 +91,7 @@ func TestEmptyOutcomes(t *testing.T) {
 				if err == nil || item.Outcome != "" {
 					t.Fatal("接口错误被当作成功", item, err)
 				}
-			} else if err != nil || item.Outcome != tc.want || item.Count != 0 || (tc.kind == "弹幕" && item.Segments != 5) || (tc.want == "filtered" && item.Scanned != 1) {
+			} else if err != nil || item.Outcome != tc.want || item.Count != 0 || (tc.kind == "弹幕" && item.Segments != 5) || (tc.want == "filtered" && item.Scanned != 1) || (tc.want == "partial" && (item.RootsDone || item.Message == "")) {
 				t.Fatal(item, err)
 			}
 			var missing, visible int

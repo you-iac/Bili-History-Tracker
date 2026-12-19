@@ -8,6 +8,7 @@ function button(title,work){const b=node('button',title,'button secondary');b.ty
 function check(parent,title,on=true){const label=node('label'),box=node('input');box.type='checkbox';box.checked=on;label.append(box,title);parent.append(label);return box;}
 // 详情和视频库复用同一个下载设置窗口。默认下载由 Agent 读取文件，网页不缓存偏好。
 const replyNames={none:'仅主楼',preview:'随附回复',page:'每楼首屏',all:'每楼全部回复'};
+const canStop=(mode,range)=>mode!=='full'&&['count','all'].includes(range);
 function commentScope(v){
   const priority=v.roots_first?'主楼优先':'';
   if(v.comment_mode==='full')return ['完整核对',priority].filter(Boolean).join(' · ');
@@ -16,7 +17,8 @@ function commentScope(v){
   const mode=v.reply_filter==='without'?'none':v.reply_mode;
   return [(v.comment_mode==='hot'?'热门':'最新')+'主评论'+range[v.limit_mode||'count'],
     v.min_likes?'≥ '+v.min_likes+' 赞':'',filter[v.reply_filter],replyNames[mode],
-    ['page','all'].includes(mode)?priority:''].filter(Boolean).join(' · ');
+    ['page','all'].includes(mode)?priority:'',
+    v.smart_stop&&canStop(v.comment_mode,v.limit_mode)?'连续 '+v.empty_page_limit+' 页无新增匹配即停':''].filter(Boolean).join(' · ');
 }
 const scopes={active:['等待中','运行中'],attention:['已暂停','失败','部分完成'],done:['完成']};
 const controls={'等待中':['top','pause','cancel'],'运行中':['pause','cancel'],'已暂停':['resume','cancel'],'完成':[]};
@@ -58,17 +60,22 @@ function initSettings(api,write,afterSave){
     $('count-field').hidden=$('limit').disabled=full||range!=='count';
     $('percent-field').hidden=$('percent').disabled=full||range!=='percent';
     $('min-likes').disabled=full;
+    const allowStop=canStop($('mode').value,range);
+    const smart=allowStop&&$('smart-stop').checked;
+    $('stop').hidden=$('smart-stop').disabled=!allowStop;
+    $('empty-page-limit').disabled=!smart;
     $('reply-field').hidden=full||skip;
     $('threads').hidden=!full&&skip;
     $('priority').hidden=!expand;
     let hint=full?'逐页读取全部主评论与回复，忽略点赞、回复条件和上限。只有完整成功才核对消失，可能耗时很长。':{
       percent:'需要读完主评论列表，按符合条件的数量计算比例并向上取整。想更快完成可选「前 N 条」。',
-      count:'按顺序筛选，达到上限即停止。符合条件的主评论较少时，可能读完整个列表。',
+      count:'按顺序筛选，达到上限即停止。',
       page:'只筛选平台返回的第一页主评论。',
-      all:'读完主评论列表，保留所有符合条件的主评论。'
+      all:smart?'保留已读页面中符合条件的主评论。':'读完主评论列表，保留所有符合条件的主评论。'
     }[range];
+    if(smart)hint+=' 新增匹配时重新计数，提前停止可能漏掉后续高赞评论。';
     if(expand)hint+=$('roots-first').checked?' 先保存入选主楼，再逐楼下载回复。':' 每批主楼保存后立即补充回复。';
-    $('mode-help').textContent=hint;
+    $('mode-help').textContent=hint+' 分页异常自动重试 3 次，仍异常则保留已读结果并标记为部分完成。';
   }
   form.onchange=constraints;
   async function show(bv){
@@ -101,6 +108,8 @@ function initSettings(api,write,afterSave){
       $('reply-filter').value=v.reply_filter;
       $('reply-mode').value=v.reply_mode;
       $('roots-first').checked=v.roots_first;
+      $('smart-stop').checked=!!v.smart_stop;
+      $('empty-page-limit').value=v.empty_page_limit??3;
       const heights=[360,480,720,1080,2160,v.height];
       $('quality').replaceChildren(...[...new Set(heights)].sort((a,b)=>a-b).map(h=>new Option(h+'p',h)));
       $('quality').value=v.height;
@@ -130,6 +139,7 @@ function initSettings(api,write,afterSave){
     const number=(key,fallback)=>$(key).validity.valid&&$(key).value!==''?+$(key).value:fallback;
     const rule={comment_mode:$('mode').value,limit_mode:$('limit-mode').value,
       hot_limit:number('limit',100),percent:number('percent',30),min_likes:number('min-likes',10),
+      smart_stop:$('smart-stop').checked,empty_page_limit:number('empty-page-limit',3),
       reply_filter:$('reply-filter').value,reply_mode:$('reply-mode').value,roots_first:$('roots-first').checked};
     if(!video&&!comments&&!danmaku){$('error').textContent='至少选择一项内容。';return;}
     saving=$('submit').disabled=true;
@@ -174,6 +184,7 @@ export function taskGroups(tasks,scope=''){
 // 兼容已有队列的已读计数。没有读数证据的早期任务只能显示本次未保存。
 export function itemResult(it,state){
   if(state!=='完成')return {label:state,status:state};
+  if(it.Outcome==='smart_stop')return {label:'已按设置停止',status:state};
   if(it.Gaps)return {label:'部分回复未取全',status:'部分完成'};
   if(it.Kind==='评论'&&it.Count===0){
     if(it.Outcome==='filtered'||it.Scanned>0&&it.Matched===0)return {label:'筛选后为空',status:'无数据'};

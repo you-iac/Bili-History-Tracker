@@ -1,4 +1,4 @@
-// creator-videos.test.mjs 验证本页批量串行、尾项续传、失败卡片与迟到应答隔离。
+// creator-videos.test.mjs 验证本页批量关注、下载状态、本地回放入口与迟到应答隔离。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {initCreatorVideos} from './creator-videos.js';
@@ -17,7 +17,7 @@ const flush=()=>new Promise(resolve=>setImmediate(resolve));
 const deferred=()=>{let resolve;const promise=new Promise(a=>{resolve=a;});return {promise,resolve};};
 function harness(t,count,handler,download){
   const originals={document:globalThis.document,window:globalThis.window,localStorage:globalThis.localStorage};
-  const elements=new Map(),calls=[],notices=[],followed=new Set(),items=Array.from({length:count},(_,i)=>({id:'BV-test-'+i,kind:'video',name:'视频 '+i}));
+  const elements=new Map(),calls=[],notices=[],followed=new Set(),downloaded=new Set(),items=Array.from({length:count},(_,i)=>({id:'BV-test-'+i,kind:'video',name:'视频 '+i}));
   const $=id=>{if(!elements.has(id))elements.set(id,new Element());return elements.get(id);};
   globalThis.document={getElementById:$,createElement:tag=>new Element(tag),createDocumentFragment:()=>new Element('fragment')};
   globalThis.window={addEventListener(){},dispatchEvent(){}};
@@ -36,13 +36,50 @@ function harness(t,count,handler,download){
     }
     assert.match(path,/^\/api\/creator-videos\//);
     const visible=path.includes('scope=discovered')?items.filter(item=>!followed.has(item.id)):items.filter(item=>followed.has(item.id)).map(item=>({id:item.id,summary:item}));
-    return {catalog:{items:visible.slice(0,30),page:1,total:visible.length,limit:30},job:{state:'complete',count:items.length,total:items.length,message:'完成'},configured:true};
+    return {catalog:{items:visible.slice(0,30),page:1,total:visible.length,limit:30},downloaded:visible.filter(item=>downloaded.has(item.id)).map(item=>item.id),job:{state:'complete',count:items.length,total:items.length,message:'完成'},configured:true};
   };
   const ui=initCreatorVideos({api,notify:(...args)=>notices.push(args),onChanged:async()=>{},images:{show(){}},onAdd:()=>assert.fail('single follow used')});
   ui.setConnected(true);
   const open=async()=>{ui.show('123');await flush();await $('creator-videos-discovered').click();await flush();};
-  return {ui,$,calls,notices,items,followed,open,batches:()=>calls.filter(c=>c.path==='/api/follows/batch').map(c=>JSON.parse(c.options.body).ids)};
+  return {ui,$,calls,notices,items,followed,downloaded,open,batches:()=>calls.filter(c=>c.path==='/api/follows/batch').map(c=>JSON.parse(c.options.body).ids)};
 }
+
+test('UP 两个列表的已下载投稿直达本地回放，未下载的卡片仍可入队',async t=>{
+  const h=harness(t,3),rows=h.$('creator-videos-rows');
+  h.followed.add(h.items[0].id);
+  for(const item of h.items.slice(0,2))h.downloaded.add(item.id);
+  h.ui.show('123');await flush();
+  for(const [i,scope] of ['followed','discovered'].entries()){
+    await h.$('creator-videos-'+scope).click();await flush();
+    const link=rows.querySelector('.card-queued');
+    assert.equal(link.hidden,false);
+    assert.match(link.textContent,/已下载/);
+    assert.equal(link.href,'#local/'+h.items[i].id);
+    assert.equal(rows.querySelector('.card-download').hidden,true);
+  }
+  assert.equal(rows.querySelectorAll('.card-download')[1].hidden,false);
+  assert.ok(h.calls.every(c=>c.path.startsWith('/api/creator-videos/')));
+});
+
+test('同页轮询时已下载取代入队提示，迟到的请求不回退状态，文件移走后可以重新下载',async t=>{
+  const pending=deferred(),h=harness(t,2,null,()=>pending.promise);
+  const rows=h.$('creator-videos-rows'),link=()=>rows.querySelector('.card-queued');
+  const clock=t.mock.method(Date,'now',()=>5000);
+  await h.open();
+  const task=rows.querySelector('.card-download').click();
+  h.downloaded.add(h.items[0].id);
+  clock.mock.mockImplementation(()=>8000);
+  await h.ui.tick();
+  assert.equal(link().href,'#local/'+h.items[0].id);
+  pending.resolve({existing:false});await task;
+  assert.match(link().textContent,/已下载/);
+  h.downloaded.clear();
+  clock.mock.mockImplementation(()=>11000);
+  await h.ui.tick();
+  assert.ok(link().hidden);
+  assert.equal(rows.querySelector('.card-download').hidden,false);
+  assert.equal(h.calls.filter(c=>c.options?.method==='POST').length,1);
+});
 
 test('UP 两个列表都能按 BV 原地下载，刷新后仍防连点，不触发关注或重新扫描',async t=>{
   const pending=deferred(),sent=[];
