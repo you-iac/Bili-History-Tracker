@@ -203,6 +203,13 @@ func (s *Service) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/archives/{bv}/{kind}", s.archive)
 	mux.HandleFunc("GET /api/archives/{bv}/{kind}/{key}", s.archive)
 	mux.HandleFunc("POST /api/archives/{bv}/open", s.archive)
+	mux.HandleFunc("POST /api/archives/{bv}/organize", func(w http.ResponseWriter, r *http.Request) {
+		if err := s.organize(r.PathValue("bv")); err != nil {
+			fail(w, err)
+			return
+		}
+		send(w, true)
+	})
 }
 func (s *Service) archive(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
@@ -236,6 +243,15 @@ func (s *Service) archive(w http.ResponseWriter, r *http.Request) {
 			Manifest
 			Info Info
 		}{m, info})
+		return
+	}
+	if kind == "subtitles" {
+		cues, err := readSubtitles(a.Dir, m, key, r.URL.Query().Get("track"))
+		if err != nil {
+			fail(w, invalid)
+			return
+		}
+		send(w, cues)
 		return
 	}
 	if kind == "media" {

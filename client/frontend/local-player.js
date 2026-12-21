@@ -5,7 +5,63 @@ export function duration(seconds) {
   return t>=3600?Math.floor(t/3600)+':'+clock:clock;
 }
 
-export function mountPlayer({api,base,cid,part,host,side}) {
+// 通过已登记的轨道读取本地时间轴。切换分 P 或语言后，忽略旧请求。
+function captions({api,base,cid,tracks,host,side,video,playable}){
+  if(!tracks.length)return ()=>{};
+  const panel=document.createElement('details');
+  panel.className='lv-bullets lv-transcript';
+  panel.open=!playable;
+  panel.innerHTML='<summary>字幕文本 <small></small></summary><div class="lv-lines"></div>';
+  side.prepend(panel);
+  const list=panel.querySelector('.lv-lines'),note=panel.querySelector('small');
+  const label=document.createElement('label'),picker=document.createElement('select');
+  picker.setAttribute('aria-label','字幕语言');
+  label.append('字幕',picker);
+  host.querySelector('.lv-controls').append(label);
+  picker.add(new Option('关闭',''));
+  for(const tr of tracks)picker.add(new Option(tr.Label+' · '+tr.Source,tr.Key));
+  picker.value=(tracks.find(t=>t.Source==='人工'&&t.Language.startsWith('zh'))||tracks[0]).Key;
+  let version=0;
+  const layer=playable?video.addTextTrack('subtitles','本地字幕'):null;
+  picker.onchange=async()=>{
+    const current=++version,key=picker.value;
+    list.replaceChildren();
+    panel.hidden=!key;
+    if(layer){
+      layer.mode='hidden';
+      for(const cue of Array.from(layer.cues||[]))layer.removeCue(cue);
+      layer.mode='disabled';
+    }
+    if(!key)return;
+    note.textContent='正在加载…';
+    try{
+      const rows=await api(base+'/subtitles/'+cid+'?track='+encodeURIComponent(key));
+      if(current!==version)return;
+      const fragment=document.createDocumentFragment();
+      for(const r of rows){
+        const line=document.createElement('button'),time=document.createElement('time');
+        line.type='button';line.disabled=!playable;
+        time.textContent=duration(r.Start/1000);
+        line.append(time,r.Content);
+        if(playable){
+          line.onclick=()=>{video.currentTime=r.Start/1000;};
+          const text=r.Content.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+          layer.addCue(new VTTCue(r.Start/1000,r.End/1000,text));
+        }
+        fragment.append(line);
+      }
+      list.append(fragment);
+      if(layer)layer.mode='showing';
+      note.textContent=rows.length+' 句';
+    }catch{
+      if(current===version){note.textContent='无法读取本地字幕，请尝试更新投稿';panel.open=true;}
+    }
+  };
+  void picker.onchange();
+  return ()=>{version++;if(layer)layer.mode='disabled';};
+}
+
+export function mountPlayer({api,base,cid,part,host,side,tracks=[]}) {
   host.innerHTML=`
     <div class="lv-screen"><video controls playsinline preload="metadata"></video><canvas aria-hidden="true"></canvas></div>
     <div class="lv-no-video" hidden>此分 P 未保存视频</div>
@@ -120,7 +176,9 @@ export function mountPlayer({api,base,cid,part,host,side}) {
   const resize=new ResizeObserver(draw);
   resize.observe(screen);
   void read(0);
+  const stopCaptions=captions({api,base,cid,tracks,host,side,video,playable:!!part.File});
   return ()=>{
+    stopCaptions();
     closed=true;cancelAnimationFrame(frame);resize.disconnect();
     video.onerror=null;video.pause();video.removeAttribute('src');video.load();
   };

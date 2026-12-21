@@ -27,9 +27,10 @@ const actionTitles={top:'置顶',pause:'暂停',cancel:'取消',resume:'继续',
 export function downloadSummary(v){
   const parts=[];
   if(v.video)parts.push('视频 ≤ '+v.height+'p');
-  if(v.video||v.danmaku)parts.push(v.parts==='first'?'仅 P1':'全部分 P');
+  if(v.video||v.danmaku||v.subtitles)parts.push(v.parts==='first'?'仅 P1':'全部分 P');
   if(v.comments)parts.push(commentScope(v));
   if(v.danmaku)parts.push('弹幕');
+  if(v.subtitles)parts.push('字幕 · '+({all:'全部语言',zh:'仅中文'}[v.subtitle_options?.languages]||v.subtitle_options?.languages||'全部语言'));
   return parts.join('  ·  ');
 }
 
@@ -48,7 +49,9 @@ function initSettings(api,write,afterSave){
   dialog.oncancel=e=>{if(saving)e.preventDefault();};
   dialog.onclose=()=>{request++;};
   function constraints(){
-    const media=$('video').checked||$('danmaku').checked;
+    const media=$('video').checked||$('danmaku').checked||$('subtitles').checked;
+    $('captions').hidden=$('captions').disabled=!$('subtitles').checked;
+    $('lang-field').hidden=$('lang').disabled=$('languages').value!=='custom';
     $('quality').disabled=!$('video').checked;
     $('parts').disabled=!media;
     $('options').disabled=!media;
@@ -98,7 +101,11 @@ function initSettings(api,write,afterSave){
       if(token!==request||!dialog.open)return;
       custom=info;
       $('help').textContent=bv?info.Title+' · 仅本次生效':'保存到工作目录的 config.json，仅影响新任务。已保存的投稿沿用原目录。';
-      for(const key of ['video','comments','danmaku'])$(key).checked=v[key];
+      for(const key of ['video','comments','danmaku','subtitles'])$(key).checked=v[key];
+      const sub=v.subtitle_options||{human:true,ai:true,database:true,srt:true,languages:'all'};
+      for(const key of ['human','ai','database','srt','raw'])$(key).checked=sub[key];
+      $('languages').value=['zh','all'].includes(sub.languages)?sub.languages:'custom';
+      $('lang').value=$('languages').value==='custom'?sub.languages:'';
       for(const key of ['parts','root','tools'])$(key).value=v[key];
       $('mode').value=v.comment_mode;
       $('limit').value=v.hot_limit;
@@ -135,22 +142,28 @@ function initSettings(api,write,afterSave){
     if(saving||$('submit').disabled)return;
     $('error').textContent='';
     const video=$('video').checked,comments=$('comments').checked,danmaku=$('danmaku').checked;
+    const subtitles=$('subtitles').checked;
+    const languages=$('languages').value==='custom'?$('lang').value.trim():$('languages').value;
+    const sub={languages};
+    for(const key of ['human','ai','database','srt','raw'])sub[key]=$(key).checked;
     const height=+$('quality').value;
     const number=(key,fallback)=>$(key).validity.valid&&$(key).value!==''?+$(key).value:fallback;
     const rule={comment_mode:$('mode').value,limit_mode:$('limit-mode').value,
       hot_limit:number('limit',100),percent:number('percent',30),min_likes:number('min-likes',10),
       smart_stop:$('smart-stop').checked,empty_page_limit:number('empty-page-limit',3),
       reply_filter:$('reply-filter').value,reply_mode:$('reply-mode').value,roots_first:$('roots-first').checked};
-    if(!video&&!comments&&!danmaku){$('error').textContent='至少选择一项内容。';return;}
+    if(!video&&!comments&&!danmaku&&!subtitles){$('error').textContent='至少选择一项内容。';return;}
     saving=$('submit').disabled=true;
     try{
+      if(subtitles&&(!sub.human&&!sub.ai||!sub.srt&&!sub.database&&!sub.raw))throw Error('字幕来源和保存格式各至少选择一项。');
+      if(subtitles&&!languages)throw Error('请填写字幕语言代码。');
       if(custom){
-        const pages=video||danmaku?[...choices.querySelectorAll('input:checked')].map(el=>+el.value):[];
-        if((video||danmaku)&&!pages.length)throw Error('请选择分 P。');
-        await write('/api/downloads',{BV:custom.Bvid,Pages:pages,Video:video,Comments:comments,Danmaku:danmaku,Height:height,Rule:comments?rule:undefined});
+        const pages=video||danmaku||subtitles?[...choices.querySelectorAll('input:checked')].map(el=>+el.value):[];
+        if((video||danmaku||subtitles)&&!pages.length)throw Error('请选择分 P。');
+        await write('/api/downloads',{BV:custom.Bvid,Pages:pages,Video:video,Comments:comments,Danmaku:danmaku,Subtitles:subtitles,Subtitle:subtitles?sub:undefined,Height:height,Rule:comments?rule:undefined});
       }else{
         await write('/api/downloads/settings',{root:$('root').value.trim(),tools:$('tools').value.trim(),
-          video,comments,danmaku,height,parts:$('parts').value,...rule},'PUT');
+          video,comments,danmaku,subtitles,subtitle_options:sub,height,parts:$('parts').value,...rule},'PUT');
       }
       dialog.close();afterSave(!!custom);
     }catch(e){$('error').textContent=e.message;}
@@ -185,6 +198,7 @@ export function taskGroups(tasks,scope=''){
 export function itemResult(it,state){
   if(state!=='完成')return {label:state,status:state};
   if(it.Outcome==='smart_stop')return {label:'已按设置停止',status:state};
+  if(it.Kind==='字幕'&&!it.Count)return {label:it.Outcome==='filtered'?'筛选后为空':'暂无字幕',status:'无数据'};
   if(it.Gaps)return {label:'部分回复未取全',status:'部分完成'};
   if(it.Kind==='评论'&&it.Count===0){
     if(it.Outcome==='filtered'||it.Scanned>0&&it.Matched===0)return {label:'筛选后为空',status:'无数据'};
@@ -237,6 +251,8 @@ function taskRow(t,act,available,open,previous=false){
       if(state==='运行中'&&it.RootsDone)entry.append(node('small','正在处理回复'));
       if(it.Roots>0)info='已保存 '+it.Roots+(t.HotLimit?' / '+t.HotLimit:'')+' 条主评论 · '+(it.Count-it.Roots)+' 条回复';
       else if(it.Count)info=it.Count+' 条';
+    }else if(it.Kind==='字幕'){
+      if(it.Count)info='已保存 '+it.Count+' 条字幕轨道';
     }else if(it.Kind==='弹幕'){
       info=[it.Segments?'已读取 '+it.Segments+' 段':'',it.Count?'已保存 '+it.Count+' 条':''].filter(Boolean).join(' · ');
     }else{

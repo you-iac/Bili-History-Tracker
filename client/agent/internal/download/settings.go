@@ -13,13 +13,15 @@ import (
 
 // Settings 是详情一键下载的默认选项。工具目录只接受用户明确保存的值。
 type Settings struct {
-	Root     string `json:"root"`
-	Tools    string `json:"tools"`
-	Video    bool   `json:"video"`
-	Comments bool   `json:"comments"`
-	Danmaku  bool   `json:"danmaku"`
-	Height   int    `json:"height"`
-	Parts    string `json:"parts"`
+	Root      string          `json:"root"`
+	Tools     string          `json:"tools"`
+	Video     bool            `json:"video"`
+	Comments  bool            `json:"comments"`
+	Danmaku   bool            `json:"danmaku"`
+	Subtitles bool            `json:"subtitles"`
+	Subtitle  SubtitleOptions `json:"subtitle_options"`
+	Height    int             `json:"height"`
+	Parts     string          `json:"parts"`
 	CommentRule
 }
 
@@ -44,7 +46,7 @@ func defaultRule() CommentRule {
 }
 
 func defaults() Settings {
-	return Settings{Root: defaultRoot(), Video: true, Comments: true, Danmaku: true, Height: 1080, Parts: "all", CommentRule: defaultRule()}
+	return Settings{Root: defaultRoot(), Video: true, Comments: true, Danmaku: true, Subtitles: true, Subtitle: defaultSubtitleOptions(), Height: 1080, Parts: "all", CommentRule: defaultRule()}
 }
 
 func (v Settings) validate() error {
@@ -56,7 +58,7 @@ func (v Settings) validate() error {
 	if v.Root == "" {
 		return errors.New("请设置视频根目录")
 	}
-	if !v.Video && !v.Comments && !v.Danmaku {
+	if !v.Video && !v.Comments && !v.Danmaku && !v.Subtitles {
 		return errors.New("至少选择一项下载内容")
 	}
 	if v.Height < 144 || v.Height > 4320 {
@@ -64,6 +66,11 @@ func (v Settings) validate() error {
 	}
 	if v.Parts != "all" && v.Parts != "first" {
 		return errors.New("分 P 选项无效")
+	}
+	if v.Subtitles {
+		if err := v.Subtitle.validate(); err != nil {
+			return err
+		}
 	}
 	return v.CommentRule.validate()
 }
@@ -97,12 +104,12 @@ func (v CommentRule) validate() error {
 }
 
 func (v Settings) options(info Info) Options {
-	o := Options{BV: info.Bvid, Video: v.Video, Comments: v.Comments, Danmaku: v.Danmaku, Height: v.Height, Full: v.Comments && v.Mode == "full"}
+	o := Options{BV: info.Bvid, Video: v.Video, Comments: v.Comments, Danmaku: v.Danmaku, Subtitles: v.Subtitles, Subtitle: v.Subtitle, Height: v.Height, Full: v.Comments && v.Mode == "full"}
 	if v.Comments {
 		o.Rule = &v.CommentRule
 		o.applyRule()
 	}
-	if o.Video || o.Danmaku {
+	if o.Video || o.Danmaku || o.Subtitles {
 		for _, p := range info.Pages {
 			o.Pages = append(o.Pages, p.Page)
 			if v.Parts == "first" {
@@ -161,16 +168,17 @@ func (o *Options) applyRule() {
 }
 
 var help = map[string]string{
-	"new_uploads":  "enabled 启用新投稿，lookback_days 为回看天数（1–90），check_interval_hours 为检查间隔（1–720 小时），max_pages_per_round 为每轮页数（1–100）。",
-	"scheduler":    "tick_seconds 为调度间隔（30–600 秒），min_request_interval_ms 为平台请求的最小间隔（800–60000 毫秒）。",
-	"downloads":    "仅影响新任务。root 为视频根目录，tools 为工具目录，使用本机绝对路径。video、comments、danmaku 至少开启一项。parts 选 all 或 first，height 为最高画质 144–4320。",
-	"comment_mode": "hot 按平台热度，recent 按最新，full 完整核对全部主楼和回复（忽略筛选与上限）。",
-	"limit_mode":   "先按点赞和回复条件筛选主楼。count 取前 hot_limit 条（1–1000），percent 读完所有主楼再取符合条件的前 percent %（1–100，向上取整），page 只读首页，all 不限。",
-	"min_likes":    "主楼最低点赞数，含边界。0 不限，1 仅有赞，10 表示至少 10 赞。",
-	"smart_stop":   "默认关闭。开启后，连续 empty_page_limit 页（1–1000，默认 3）无新增匹配主评论时停止翻页，可能漏掉后面的匹配项。仅 count 和 all 生效，完整核对除外。分页异常独立重试 3 次。",
-	"reply_filter": "any 不限，with 只要有回复的主楼，without 只要无回复的主楼。",
-	"reply_mode":   "none 只存主楼，preview 随列表保存回复，page 逐楼请求第一页，all 逐楼请求全部。roots_first=true 在额外请求回复前优先保存所有入选主楼。",
-	"_comment":     "可在顶层 _comment 中保留自定义说明。请使用标准 JSON，勿填入 Cookie 或密钥。",
+	"downloads.subtitles": "按分 P 获取已有字幕。subtitle_options 中 human、ai 选择来源，languages 填 all、zh 或逗号分隔的语言代码，srt、database、raw 分别保存外挂、时间轴和原始 JSON。",
+	"new_uploads":         "enabled 启用新投稿，lookback_days 为回看天数（1–90），check_interval_hours 为检查间隔（1–720 小时），max_pages_per_round 为每轮页数（1–100）。",
+	"scheduler":           "tick_seconds 为调度间隔（30–600 秒），min_request_interval_ms 为平台请求的最小间隔（800–60000 毫秒）。",
+	"downloads":           "仅影响新任务。root 为视频根目录，tools 为工具目录，使用本机绝对路径。video、comments、danmaku、subtitles 至少开启一项。parts 选 all 或 first，height 为最高画质 144–4320。",
+	"comment_mode":        "hot 按平台热度，recent 按最新，full 完整核对全部主楼和回复（忽略筛选与上限）。",
+	"limit_mode":          "先按点赞和回复条件筛选主楼。count 取前 hot_limit 条（1–1000），percent 读完所有主楼再取符合条件的前 percent %（1–100，向上取整），page 只读首页，all 不限。",
+	"min_likes":           "主楼最低点赞数，含边界。0 不限，1 仅有赞，10 表示至少 10 赞。",
+	"smart_stop":          "默认关闭。开启后，连续 empty_page_limit 页（1–1000，默认 3）无新增匹配主评论时停止翻页，可能漏掉后面的匹配项。仅 count 和 all 生效，完整核对除外。分页异常独立重试 3 次。",
+	"reply_filter":        "any 不限，with 只要有回复的主楼，without 只要无回复的主楼。",
+	"reply_mode":          "none 只存主楼，preview 随列表保存回复，page 逐楼请求第一页，all 逐楼请求全部。roots_first=true 在额外请求回复前优先保存所有入选主楼。",
+	"_comment":            "可在顶层 _comment 中保留自定义说明。请使用标准 JSON，勿填入 Cookie 或密钥。",
 }
 
 // 与目录切换共用 Service.mu。仅修改 downloads，保留调度配置和外部说明。
@@ -206,6 +214,9 @@ func decodeSettings(b []byte) (Settings, error) {
 	}
 	if err := localstate.DecodeConfig(b, &v); err != nil {
 		return v, errors.New("请检查 config.json 中 downloads 的格式和字段")
+	}
+	if fields["subtitles"] == nil {
+		v.Subtitles = v.Video
 	}
 	return v, v.validate()
 }

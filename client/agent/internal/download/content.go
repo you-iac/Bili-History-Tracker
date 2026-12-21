@@ -23,7 +23,7 @@ CREATE INDEX IF NOT EXISTS thread ON records(scope,root,ms,id);
 CREATE INDEX IF NOT EXISTS by_run ON records(scope,seen);
 CREATE INDEX IF NOT EXISTS timeline ON records(scope,ms,id);
 CREATE TABLE IF NOT EXISTS change_events(run TEXT,scope TEXT,id TEXT,kind TEXT,at INTEGER,old TEXT,PRIMARY KEY(run,scope,id,kind));
-CREATE TABLE IF NOT EXISTS sync_runs(run TEXT,scope TEXT,started INTEGER,ended INTEGER DEFAULT 0,complete INTEGER DEFAULT 0,progress INTEGER DEFAULT 0,PRIMARY KEY(run,scope));`
+CREATE TABLE IF NOT EXISTS sync_runs(run TEXT,scope TEXT,started INTEGER,ended INTEGER DEFAULT 0,complete INTEGER DEFAULT 0,progress INTEGER DEFAULT 0,PRIMARY KEY(run,scope));` + readableSchema
 
 func merge(db *sql.DB, run, scope string, rows []Record) error {
 	return mergeBatch(db, run, scope, rows, nil)

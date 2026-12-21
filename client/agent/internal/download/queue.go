@@ -38,11 +38,12 @@ type Info struct {
 	Pages []Part
 }
 type Options struct {
-	BV                             string
-	Video, Comments, Danmaku, Full bool
-	Pages                          []int
-	Height, HotLimit               int
-	Rule                           *CommentRule `json:",omitempty"`
+	BV                                        string
+	Video, Comments, Danmaku, Subtitles, Full bool
+	Subtitle                                  SubtitleOptions
+	Pages                                     []int
+	Height, HotLimit                          int
+	Rule                                      *CommentRule `json:",omitempty"`
 }
 type Item struct {
 	Kind                                      string
@@ -248,6 +249,16 @@ func (s *Service) enqueue(o Options, v Info, account string, quick bool) (submis
 		if quick {
 			o = settings.options(v)
 		}
+		if o.Subtitles {
+			if o.Subtitle == (SubtitleOptions{}) {
+				o.Subtitle = settings.Subtitle
+			}
+			if e := o.Subtitle.validate(); e != nil {
+				return e
+			}
+		} else {
+			o.Subtitle = SubtitleOptions{}
+		}
 		if o.Rule != nil {
 			if !o.Comments {
 				return errors.New("请启用评论下载")
@@ -280,7 +291,7 @@ func (s *Service) enqueue(o Options, v Info, account string, quick bool) (submis
 		t := Task{Options: o, Info: v, ID: fmt.Sprintf("%x", rand.Text()), Account: account, Created: time.Now().Unix(), Dir: filepath.Join(root, o.BV), Status: "等待中"}
 		for _, old := range s.state.Tasks {
 			if old.BV == o.BV && (old.Status == "运行中" || old.Status == "等待中" || old.Status == "已暂停") {
-				if old.Account != account || old.Video != o.Video || old.Comments != o.Comments || old.Danmaku != o.Danmaku || old.rule() != o.rule() || old.Height != o.Height || old.Full != o.Full || !slices.Equal(old.Pages, o.Pages) {
+				if old.Account != account || old.Video != o.Video || old.Comments != o.Comments || old.Danmaku != o.Danmaku || old.Subtitles != o.Subtitles || old.Subtitle != o.Subtitle || old.rule() != o.rule() || old.Height != o.Height || old.Full != o.Full || !slices.Equal(old.Pages, o.Pages) {
 					return errors.New("同一投稿已有不同选项的任务，请等待结束或先取消")
 				}
 				result = submission{old.ID, true, old.Status}
@@ -299,6 +310,9 @@ func (s *Service) enqueue(o Options, v Info, account string, quick bool) (submis
 				return errors.New("分 P 无效")
 			}
 			seen[p] = true
+			if o.Subtitles {
+				add("字幕", p)
+			}
 			if o.Danmaku {
 				add("弹幕", p)
 			}
@@ -306,7 +320,7 @@ func (s *Service) enqueue(o Options, v Info, account string, quick bool) (submis
 				add("视频", p)
 			}
 		}
-		if len(t.Items) == 0 || len(o.Pages) == 0 && (o.Video || o.Danmaku) {
+		if len(t.Items) == 0 || len(o.Pages) == 0 && (o.Video || o.Danmaku || o.Subtitles) {
 			return errors.New("请勾选下载内容和对应分 P")
 		}
 		result = submission{t.ID, false, t.Status}
@@ -440,7 +454,7 @@ func (s *Service) progressLocked(t *Task, i int) error {
 		p := &s.state.Tasks[j]
 		if p.ID == t.ID {
 			p.Items[i] = t.Items[i]
-			if p.Items[i].Roots > 0 || p.Items[i].Status == "完成" || p.Items[i].Status == "已复用" {
+			if p.Items[i].Roots > 0 || p.Items[i].Kind == "字幕" && p.Items[i].Count > 0 || p.Items[i].Status == "完成" || p.Items[i].Status == "已复用" {
 				s.state.Archives[t.BV] = Archive{t.BV, t.Info.Title, t.Dir, time.Now().Unix()}
 			}
 			return s.save()
@@ -481,7 +495,7 @@ func (s *Service) execute(ctx context.Context, t *Task, tools string, configErr 
 	}()
 	// 三种内容各占一个槽位，只有清单发布和队列持久化需要互斥。
 	var wg sync.WaitGroup
-	for _, kind := range []string{"视频", "弹幕", "评论"} {
+	for _, kind := range []string{"视频", "弹幕", "评论", "字幕"} {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()

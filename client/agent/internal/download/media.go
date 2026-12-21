@@ -1,4 +1,4 @@
-// 媒体在同卷暂存并校验。清单仅登记固定文件名，禁止网页提交命令或任意相对路径。
+// 媒体在同卷暂存并校验。清单仅登记经校验的档案文件名，禁止网页提交命令或任意相对路径。
 package download
 
 import (
@@ -30,6 +30,8 @@ type Manifest struct {
 	Parts        map[string]Part
 	Updated      map[string]int64
 	CommentScope string
+	Targets      map[string]string          `json:",omitempty"`
+	Subtitles    map[string][]SubtitleTrack `json:",omitempty"`
 }
 
 func safeDir(dir string) bool {
@@ -64,8 +66,23 @@ func manifest(dir string) (Manifest, error) {
 		return m, errors.New("清单无效")
 	}
 	for cid, p := range m.Parts {
-		if cid != number(p.CID) || p.CID <= 0 || p.File != "" && !mediaName.MatchString(p.File) {
+		if cid != number(p.CID) || p.CID <= 0 || p.File != "" && !validMediaName(p.File, m.BV) {
 			return m, errors.New("媒体映射无效")
+		}
+	}
+	for cid, name := range m.Targets {
+		if m.Parts[cid].CID == 0 || !validMediaName(name, m.BV) || m.Parts[cid].File != "" && m.Parts[cid].File != name {
+			return m, invalid
+		}
+	}
+	for cid, list := range m.Subtitles {
+		if m.name(cid) == "" {
+			return m, invalid
+		}
+		for _, track := range list {
+			if !langCode.MatchString(track.Key) {
+				return m, invalid
+			}
 		}
 	}
 	return m, nil
@@ -134,6 +151,14 @@ func (s *Service) process(ctx context.Context, t *Task, i int, cookie string, k 
 		p = t.Info.Pages[it.Page-1]
 		cid := number(p.CID)
 		key += cid
+		p.File, p.Hash, p.Codec = "", "", ""
+		p.Saved, p.Size, p.Requested, p.Height = 0, 0, 0, 0
+		if (it.Kind == "字幕" || it.Kind == "视频") && m.name(cid) == "" {
+			if m.Targets == nil {
+				m.Targets = map[string]string{}
+			}
+			m.Targets[cid] = m.titleName(t.Info, p)
+		}
 		old := m.Parts[cid]
 		if old.File != "" {
 			old.Page = p.Page
@@ -150,6 +175,8 @@ func (s *Service) process(ctx context.Context, t *Task, i int, cookie string, k 
 	s.files.Unlock()
 	if it.Kind == "视频" {
 		e = s.media(ctx, t, i, p, &m, cookie, tools, guard)
+	} else if it.Kind == "字幕" {
+		e = s.subtitles(ctx, t, it, p, cookie, k, guard)
 	} else {
 		e = s.collect(ctx, t, i, cookie, k, guard)
 	}
@@ -227,19 +254,9 @@ func (s *Service) media(ctx context.Context, t *Task, i int, p Part, m *Manifest
 			return nil
 		}
 	}
-	name := "video.mp4"
-	if len(t.Info.Pages) > 1 {
-		name = fmt.Sprintf("P%03d.mp4", p.Page)
-	}
-	if old.File != "" {
-		name = old.File
-	}
-	// 被替换的分 P 继续保留旧 cid 的文件，避免新弹幕挂到旧视频。
-	for key, existing := range m.Parts {
-		if key != cid && existing.File == name {
-			name = fmt.Sprintf("P%03d-%s.mp4", p.Page, cid)
-			break
-		}
+	name := m.name(cid)
+	if name == "" {
+		name = m.titleName(t.Info, p)
 	}
 	target := filepath.Join(t.Dir, name)
 	// 发布和清单之间崩溃时，仅认领同一任务已经验证过的文件。

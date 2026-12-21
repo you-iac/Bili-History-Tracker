@@ -121,12 +121,27 @@
 <fieldset><legend>保存内容</legend><div class="dl-picks">
 <label><input type="checkbox" id="dl-video">视频</label>
 <label><input type="checkbox" id="dl-comments">评论与回复</label>
-<label><input type="checkbox" id="dl-danmaku">弹幕</label></div></fieldset>
+<label><input type="checkbox" id="dl-danmaku">弹幕</label>
+<label><input type="checkbox" id="dl-subtitles">字幕</label></div></fieldset>
 <div class="dl-fields">
 <label>画质上限<select id="dl-quality"><option>360</option><option>480</option><option>720</option><option>1080</option><option>2160</option></select></label>
 <label id="dl-parts-label">多分 P 投稿<select id="dl-parts"><option value="all">全部分 P</option><option value="first">仅第一个分 P</option></select></label>
 </div>
 <fieldset id="dl-options" hidden><legend>选择分 P</legend><div></div></fieldset>
+<fieldset id="dl-captions"><legend>字幕</legend>
+<div class="dl-fields">
+<label>语言<select id="dl-languages"><option value="all">全部语言</option><option value="zh">仅中文</option><option value="custom">指定语言</option></select></label>
+<label id="dl-lang-field" hidden>语言代码<input id="dl-lang" type="text" maxlength="256" placeholder="zh-CN,en,ja"></label>
+</div>
+<div class="dl-captions-row"><span>来源</span>
+<label><input id="dl-human" type="checkbox">人工字幕</label>
+<label><input id="dl-ai" type="checkbox">平台 AI 字幕</label></div>
+<div class="dl-captions-row"><span>保存</span>
+<label><input id="dl-srt" type="checkbox">外挂 SRT</label>
+<label><input id="dl-database" type="checkbox">数据库时间轴</label>
+<label><input id="dl-raw" type="checkbox">原始 JSON</label></div>
+<small>只下载当前账号可见的字幕。没有字幕时跳过，不影响视频下载。</small>
+</fieldset>
 <fieldset id="dl-rules"><legend>主评论范围</legend>
 <div class="dl-fields dl-range">
 <label>排序<select id="dl-mode"><option value="hot">按热度</option><option value="recent">按最新</option><option value="full">完整核对</option></select></label>

@@ -88,6 +88,7 @@ func queuedComment(t *testing.T, a *commentAPI, r CommentRule) *Service {
 		t.Fatal(err)
 	}
 	v := defaults()
+	v.Subtitles = false
 	v.Root, v.Video, v.Danmaku, v.CommentRule = path, false, false, r
 	if err = s.writeSettings(v); err != nil {
 		t.Fatal(err)

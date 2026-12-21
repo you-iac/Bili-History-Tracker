@@ -15,10 +15,10 @@ import (
 )
 
 type archiveCard struct {
-	BV, Title, Pic, Creator        string
-	Updated, Duration              int64
-	Parts, Videos                  int
-	Comments, Danmaku, Unavailable bool
+	BV, Title, Pic, Creator                   string
+	Updated, Duration                         int64
+	Parts, Videos                             int
+	Comments, Danmaku, Subtitles, Unavailable bool
 }
 
 func readArchive(a Archive) (Manifest, Info, error) {
@@ -48,6 +48,7 @@ func cardFor(a Archive) archiveCard {
 		return card
 	}
 	card.Pic, card.Creator = v.Pic, v.Owner.Name
+	card.Subtitles = len(m.Subtitles) > 0
 	card.Comments = m.Updated["评论"] > 0
 	for cid, p := range m.Parts {
 		if p.File != "" {

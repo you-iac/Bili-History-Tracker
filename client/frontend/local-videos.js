@@ -31,7 +31,7 @@ function avatar(name,src){
 export function cardState(item){
   if(item.Unavailable)return '目录不可用';
   if(item.Videos)return duration(item.Duration);
-  return [item.Comments&&'评论',item.Danmaku&&'弹幕'].filter(Boolean).join(' · ')||'暂无视频';
+  return [item.Comments&&'评论',item.Danmaku&&'弹幕',item.Subtitles&&'字幕'].filter(Boolean).join(' · ')||'暂无视频';
 }
 function card(item,small=false){
   const a=link('','#local/'+item.BV,small?'lv-mini':'lv-card');
@@ -104,7 +104,10 @@ export function initLocalVideos(api,custom){
     try{
       const m=await api(base);
       if(token!==version)return;
-      release=renderWatch(watch,m,api,base,()=>custom(bv),()=>post(base+'/open'));
+      release=renderWatch(watch,m,api,base,()=>custom(bv),()=>post(base+'/open'),async()=>{
+        await post(base+'/organize');
+        if(token===version){release?.();release=null;await open(bv);}
+      });
     }catch(e){
       if(token===version)watch.textContent='无法打开该投稿。请检查文件位置或返回本地视频重新扫描。 '+e.message;
     }
@@ -122,7 +125,7 @@ export function initLocalVideos(api,custom){
   };
 }
 
-function renderWatch(host,m,api,base,update,openFolder){
+function renderWatch(host,m,api,base,update,openFolder,organize){
   const info=m.Info,owner=info.Owner||{},updated=m.Updated;
   const parts=Object.entries(m.Parts).sort(([,a],[,b])=>a.Page-b.Page);
   const last=Math.max(0,...Object.values(updated));
@@ -150,6 +153,14 @@ function renderWatch(host,m,api,base,update,openFolder){
   actions.append(source,button('更新投稿',update,'button primary'),button('打开目录',async()=>{
     try{await openFolder();status.textContent='';}catch(e){status.textContent=e.message;}
   },'button secondary'));
+  if(Object.values(m.Parts).some(p=>/^(video|P\d{3,}(-\d+)?)\.mp4$/.test(p.File))){
+    const rename=button('整理文件名',async()=>{
+      rename.disabled=true;
+      try{await organize();}catch(e){status.textContent=e.message;rename.disabled=false;}
+    },'button secondary');
+    rename.title='将旧视频和对应字幕改为标题和 BV 号命名，不重新下载';
+    actions.append(rename);
+  }
   actions.after(status);
   const desc=find('.lv-about p');
   desc.textContent=info.Desc||'';
@@ -164,9 +175,10 @@ function renderWatch(host,m,api,base,update,openFolder){
   function choose(cid,p){
     dispose?.();
     chapter.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.cid===cid)));
-    const stamps=[p.File&&(p.Height?p.Height+'p':'本地视频'),updated['视频'+cid]&&'视频 '+publishedAt(updated['视频'+cid]),updated['弹幕'+cid]&&'弹幕 '+publishedAt(updated['弹幕'+cid])];
+    const tracks=m.Subtitles?.[cid]||[];
+    const stamps=[tracks.length>0&&tracks.length+' 条字幕',p.File&&(p.Height?p.Height+'p':'本地视频'),updated['视频'+cid]&&'视频 '+publishedAt(updated['视频'+cid]),updated['弹幕'+cid]&&'弹幕 '+publishedAt(updated['弹幕'+cid])];
     source.textContent=stamps.filter(Boolean).join(' · ')||'本地记录';
-    dispose=mountPlayer({api,base,cid,part:p,host:player,side});
+    dispose=mountPlayer({api,base,cid,part:p,host:player,side,tracks});
   }
   chapter.hidden=parts.length<=1;
   if(parts.length>1){

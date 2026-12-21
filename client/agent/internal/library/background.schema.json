@@ -18,6 +18,15 @@
         "video": {"type":"boolean","default":true},
         "comments": {"type":"boolean","default":true},
         "danmaku": {"type":"boolean","default":true},
+        "subtitles": {"type":"boolean","default":true},
+        "subtitle_options": {
+          "type":"object","additionalProperties":false,
+          "properties":{
+            "human":{"type":"boolean","default":true},"ai":{"type":"boolean","default":true},
+            "languages":{"type":"string","default":"all","maxLength":256},
+            "database":{"type":"boolean","default":true},"srt":{"type":"boolean","default":true},"raw":{"type":"boolean","default":false}
+          }
+        },
         "comment_mode": {"enum":["hot","recent","full"],"default":"hot","description":"平台热度、最新或完整核对。完整核对忽略筛选及数量限制"},
         "limit_mode": {"enum":["count","percent","page","all"],"default":"count","description":"前 N 条、前 N%、仅首页或全部符合条件"},
         "hot_limit": {"type":"integer","minimum":1,"maximum":1000,"default":100},
@@ -29,7 +38,7 @@
         "smart_stop": {"type":"boolean","default":false,"description":"按条数或全部符合条件时，连续多页没有新增匹配主评论就停止。完整核对不生效。"},
         "empty_page_limit": {"type":"integer","minimum":1,"maximum":1000,"default":3,"description":"智能停止所需的连续无新增匹配页数，异常重试不计入"}
       },
-      "not":{"required":["video","comments","danmaku"],"properties":{"video":{"const":false},"comments":{"const":false},"danmaku":{"const":false}}}
+      "not":{"required":["video","comments","danmaku"],"properties":{"video":{"const":false},"comments":{"const":false},"danmaku":{"const":false},"subtitles":{"enum":[false]}}}
     },
     "scheduler": {
       "type": "object", "additionalProperties": false,

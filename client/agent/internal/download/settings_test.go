@@ -67,6 +67,7 @@ func TestQuickHotBudget(t *testing.T) {
 	cfg.Limit = 3
 	cfg.MinLikes = 0
 	cfg.Video = false
+	cfg.Subtitles = false
 	cfg.Danmaku = false
 	body, _ := json.Marshal(cfg)
 	call("PUT", "downloads/settings", string(body), 200)

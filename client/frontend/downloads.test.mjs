@@ -3,6 +3,13 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {downloadSummary,initDownloads,taskScope,taskGroups,itemResult} from './downloads.js';
 
+test('字幕可以单独保存，平台没有字幕和语言不匹配分别显示',()=>{
+  assert.match(downloadSummary({subtitles:true,parts:'first',subtitle_options:{languages:'zh'}}),/仅 P1.*字幕.*仅中文/);
+  assert.equal(itemResult({Kind:'字幕',Count:0,Outcome:'empty'},'完成').label,'暂无字幕');
+  assert.equal(itemResult({Kind:'字幕',Count:0,Outcome:'filtered'},'完成').label,'筛选后为空');
+  assert.equal(itemResult({Kind:'字幕',Count:1,Gaps:1},'部分完成').status,'部分完成');
+});
+
 test('默认范围和旧任务分别展示，关闭评论后隐藏评论设置',()=>{
   const v={parts:'all',video:true,comments:true,danmaku:true,comment_mode:'hot',hot_limit:80,height:720};
   assert.match(downloadSummary(v),/720p.*全部分 P.*80 条.*弹幕/);

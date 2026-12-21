@@ -64,6 +64,10 @@
 .lv-about p{font-size:14px}
 .lv-about .lv-collapsed{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
 .lv-chapters,.lv-bullets{padding:16px}
+.lv-transcript{border-bottom:1px solid var(--lv-line,#e7edf6)}
+.lv-transcript .lv-lines{margin-top:10px}
+.lv-transcript .lv-lines button:disabled{opacity:1;cursor:text;user-select:text}
+.lv-controls select[aria-label="字幕语言"]{max-width:180px}
 .lv-bullets summary{font-size:14px;font-weight:600}
 .lv-bullets small{margin-left:6px}
 .lv-minute{justify-content:space-between;gap:4px;margin:15px 0 8px}
