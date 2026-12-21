@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-30T13:12:20Z",
-  "updated_at": "2026-12-19T14:19:32Z",
+  "updated_at": "2026-12-21T13:29:53Z",
   "files": {
     ".gitattributes": {
       "role": "index",
@@ -155,9 +155,15 @@
     },
     "PLANs/2026-12-11-本地下载.md": {
       "role": "index",
-      "sha256": "05f76fe458129e3e98e48f9e1cec6c6ce52d0c958a94e81c56c73f3d1b4042b7",
-      "size": 7854,
-      "normalized_sha256": "05f76fe458129e3e98e48f9e1cec6c6ce52d0c958a94e81c56c73f3d1b4042b7"
+      "sha256": "c8bf81017bf57929380cf97d4e89564b8ca09759c05884417212bf8451ede15f",
+      "size": 10154,
+      "normalized_sha256": "c8bf81017bf57929380cf97d4e89564b8ca09759c05884417212bf8451ede15f"
+    },
+    "PLANs/2026-12-21-client-task-queue.md": {
+      "role": "index",
+      "sha256": "417443c07807bd0da5bb189974f6bb6f0e6158294c2bce3226a478fcdbca513e",
+      "size": 3616,
+      "normalized_sha256": "417443c07807bd0da5bb189974f6bb6f0e6158294c2bce3226a478fcdbca513e"
     },
     "PLANs/README.md": {
       "role": "index",
@@ -311,9 +317,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "99f8ccd18e33944c20cdee9be1cbd8ce9cb81ea597aa264f99fe9c643407794f",
-      "size": 142799,
-      "normalized_sha256": "99f8ccd18e33944c20cdee9be1cbd8ce9cb81ea597aa264f99fe9c643407794f"
+      "sha256": "c537a675a2f99e22d85a0350c9aae79c70fcfc7957cdab572fbdc8b215242742",
+      "size": 144076,
+      "normalized_sha256": "c537a675a2f99e22d85a0350c9aae79c70fcfc7957cdab572fbdc8b215242742"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -6382,6 +6388,12 @@
       "sha256": "658a3b98bb66f6a127d361fedd9f345edf0791aa561ef63f0ca20b5373abdd65",
       "size": 10332,
       "normalized_sha256": "eaa60f713a00138626a57a5c81327177b1cc05e3dfc8dc9d69144d30bec118f6"
+    },
+    "docs/client-download-intake.md": {
+      "role": "index",
+      "sha256": "964f53fabc2d86c6e96273debaef4eef7fc5a9c89ed847d58d776c689adaff65",
+      "size": 9607,
+      "normalized_sha256": "964f53fabc2d86c6e96273debaef4eef7fc5a9c89ed847d58d776c689adaff65"
     },
     "docs/client-launch-media.md": {
       "role": "index",
