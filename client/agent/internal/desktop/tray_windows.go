@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"runtime"
-	"sync"
 	"sync/atomic"
 	"syscall"
 	"unsafe"
@@ -77,18 +76,17 @@ type notifyData struct {
 }
 
 type Tray struct {
-	window   atomic.Uintptr
-	events   chan Action
-	done     chan struct{}
-	quit     chan struct{}
-	quitOnce sync.Once
-	err      error
-	icon     uintptr
-	restart  uint32
+	window  atomic.Uintptr
+	events  chan Action
+	done    chan struct{}
+	quit    chan struct{}
+	err     error
+	icon    uintptr
+	restart uint32
 }
 
 func StartTray() (*Tray, error) {
-	t := &Tray{events: make(chan Action, 4), done: make(chan struct{}), quit: make(chan struct{})}
+	t := &Tray{events: make(chan Action, 4), done: make(chan struct{}), quit: make(chan struct{}, 1)}
 	ready := make(chan error, 1)
 	go func() { t.err = t.run(ready); close(t.done) }()
 	if err := <-ready; err != nil {
@@ -109,7 +107,11 @@ func (t *Tray) Close() {
 }
 func (t *Tray) enqueue(a Action) {
 	if a == Exit {
-		t.quitOnce.Do(func() { close(t.quit) })
+		// 用户可以取消退出，下一次菜单操作仍须能送达。
+		select {
+		case t.quit <- struct{}{}:
+		default:
+		}
 		return
 	}
 	select {

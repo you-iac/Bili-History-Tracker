@@ -50,7 +50,7 @@ func (s *Server) libraryRoutes() {
 		if !decode(w, r, &input) {
 			return
 		}
-		if err := s.store.SwitchDirectory(input.Directory); err != nil {
+		if err := s.switchDirectory(input.Directory); err != nil {
 			apiError(w, 400, "directory_error", err.Error())
 			return
 		}
@@ -220,7 +220,7 @@ func (s *Server) follows(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, data)
 }
 
-// creatorVideos 只组合已有扫描结果和本地关注；获取/停止仍由显式扫描操作触发。
+// creatorVideos 组合已有扫描结果、本地关注和当前页已下载的视频，不启动扫描或下载。
 func (s *Server) creatorVideos(w http.ResponseWriter, r *http.Request) {
 	id, err := library.Normalize("creator", r.PathValue("id"))
 	page, pageErr := positivePage(r, "page")
@@ -238,6 +238,7 @@ func (s *Server) creatorVideos(w http.ResponseWriter, r *http.Request) {
 		result.Videos = nil
 	}
 	var data any
+	var ids []string
 	if scope == "followed" {
 		catalog := s.library.ListCatalog("video", q, page, limit, false, order, id, result.Videos)
 		if catalog.Error != "" {
@@ -245,6 +246,9 @@ func (s *Server) creatorVideos(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		data = catalog
+		for _, item := range catalog.Items {
+			ids = append(ids, item.ID)
+		}
 	} else {
 		catalog := s.library.ScanCatalog(result.Videos, id, q, order, page, limit)
 		if catalog.Error != "" {
@@ -252,8 +256,17 @@ func (s *Server) creatorVideos(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		data = catalog
+		for _, item := range catalog.Items {
+			ids = append(ids, item.ID)
+		}
 	}
-	writeJSON(w, 200, map[string]any{"catalog": data, "job": result.Job, "configured": s.service.Config().Configured, "busy_elsewhere": elsewhere})
+	downloaded := []string{}
+	var stages any = map[string]any{}
+	if s.downloads != nil {
+		downloaded = s.downloads.DownloadedVideos(r.Context(), ids)
+		stages = s.downloads.Stages(ids)
+	}
+	writeJSON(w, 200, map[string]any{"catalog": data, "downloaded": downloaded, "download_stages": stages, "job": result.Job, "configured": s.service.Config().Configured, "busy_elsewhere": elsewhere})
 }
 func boundedLimit(r *http.Request, name string) (int, error) {
 	raw := r.URL.Query().Get(name)

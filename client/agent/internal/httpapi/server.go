@@ -4,6 +4,7 @@
 package httpapi
 
 import (
+	"bili-history-tracker/client/agent/internal/download"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
@@ -31,7 +32,18 @@ type session struct {
 	csrf    string
 	expires time.Time
 }
+
+// Downloads 在启动监听前挂载本地队列和只读视频库。
+func (s *Server) Downloads(d *download.Service) { s.downloads = d; d.Routes(s.mux) }
+func (s *Server) switchDirectory(dir string) error {
+	if s.downloads == nil {
+		return s.store.SwitchDirectory(dir)
+	}
+	return s.downloads.Switch(func() error { return s.store.SwitchDirectory(dir) })
+}
+
 type Server struct {
+	downloads *download.Service
 	service   *scanner.Service
 	library   *library.Service
 	store     *localstate.Store

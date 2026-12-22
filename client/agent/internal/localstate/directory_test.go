@@ -25,6 +25,17 @@ func TestDirectoryMigrationAndRestart(t *testing.T) {
 	if err = s.SaveCookie("SESSDATA=test-migrate"); err != nil {
 		t.Fatal(err)
 	}
+	if err = os.MkdirAll(filepath.Join(anchor, "config"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	combined := []byte(`{"downloads":{"min_likes":10,"percent":30}}`)
+	if err = os.WriteFile(filepath.Join(anchor, "config.json"), combined, 0600); err != nil {
+		t.Fatal(err)
+	}
+	prefs := []byte(`{"comment_mode":"hot","hot_limit":32}`)
+	if err = os.WriteFile(filepath.Join(anchor, "config", "downloads.json"), prefs, 0600); err != nil {
+		t.Fatal(err)
+	}
 	if err = s.SwitchDirectory(target); err != nil {
 		t.Fatal(err)
 	}
@@ -40,6 +51,14 @@ func TestDirectoryMigrationAndRestart(t *testing.T) {
 	reopened, err := New(anchor)
 	if err != nil {
 		t.Fatal(err)
+	}
+	saved, e := os.ReadFile(filepath.Join(reopened.DirectoryInfo().Directory, "config", "downloads.json"))
+	if e != nil || string(saved) != string(prefs) {
+		t.Fatal("下载偏好迁移失败", e)
+	}
+	got, err := os.ReadFile(filepath.Join(reopened.DirectoryInfo().Directory, "config.json"))
+	if err != nil || string(got) != string(combined) {
+		t.Fatal("统一配置迁移失败", err)
 	}
 	var scan map[string]int
 	if err = reopened.LoadScan(&scan); err != nil || scan["page"] != 8 {

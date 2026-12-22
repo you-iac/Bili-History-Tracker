@@ -46,4 +46,12 @@ func TestTrayNativeWindowAndTaskbarRecovery(t *testing.T) {
 	default:
 		t.Fatal("busy action queue dropped exit")
 	}
+
+	// 第一次退出可能被用户取消，再次点击仍要送达。
+	tray.enqueue(Exit)
+	select {
+	case <-tray.Quit():
+	default:
+		t.Fatal("second exit not delivered")
+	}
 }

@@ -8,6 +8,9 @@ const titles = {
   discovery:['投稿发现','按需获取可见投稿，选择你希望持续跟踪的视频。'],
   history:['观看历史','从 B站观看记录中选择要关注的视频与 UP 主。'],
   'new-uploads':['新投稿','查看本地关注 UP 近期发布、尚未关注的视频。'],
+  downloads:['下载','添加下载任务，查看进度并管理下载设置。'],
+  local:['本地视频','浏览保存在这台设备上的投稿。'],
+  watch:['本地视频',''],
   settings:['设置','管理连接、工作目录与本地登录状态。']
 };
 export function initNavigation(onChange) {
@@ -24,7 +27,7 @@ export function initNavigation(onChange) {
     document.querySelectorAll('[data-page]').forEach(el => {el.hidden = el.dataset.page !== (view === 'creators' || view === 'videos' ? 'library' : view);});
     document.querySelectorAll('[data-view]').forEach(el => {if(el.dataset.view === route.section)el.setAttribute('aria-current','page');else el.removeAttribute('aria-current');});
     const title=view==='detail'?[route.kind==='creator'?'UP 主详情':'视频详情','查看真实日采样与观测到的内容变化。']:titles[view];
-    document.querySelector('.page-heading').hidden = ['creators','videos','detail','history'].includes(view);
+    document.querySelector('.page-heading').hidden = ['creators','videos','detail','history','local','watch'].includes(view);
     document.getElementById('page-title').textContent = title[0];
     document.getElementById('page-subtitle').textContent = title[1];
     document.getElementById('breadcrumb-current').textContent = title[0];

@@ -136,7 +136,7 @@ func TestBrowserNewUploads(t *testing.T) {
 			}
 			w.WriteHeader(204)
 		case "/uploads-browser-reconfigure":
-			file := filepath.Join(store.DirectoryInfo().Directory, "config", "client.json")
+			file := filepath.Join(store.DirectoryInfo().Directory, "config.json")
 			data, err := os.ReadFile(file)
 			if r.URL.Query().Get("invalid") == "1" {
 				data = []byte(`{"unknown":true}`)

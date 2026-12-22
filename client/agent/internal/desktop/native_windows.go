@@ -34,9 +34,10 @@ func nativeError(operation string, err error) error {
 
 // ShowError 是日志目录尚不可用时仍能工作的错误提示；text 不得含平台凭据。
 func ShowError(text string) { showMessage("Bili History Tracker", text, 0x10) }
-func showMessage(title, text string, style uintptr) {
+func showMessage(title, text string, style uintptr) uintptr {
 	t, b := wide(title), wide(text)
-	messageBox.Call(0, uintptr(unsafe.Pointer(b)), uintptr(unsafe.Pointer(t)), style)
+	result, _, _ := messageBox.Call(0, uintptr(unsafe.Pointer(b)), uintptr(unsafe.Pointer(t)), style)
 	runtime.KeepAlive(t)
 	runtime.KeepAlive(b)
+	return result
 }

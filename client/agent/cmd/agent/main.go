@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"io"
 	"log"
 	"os"
@@ -27,7 +28,7 @@ func main() {
 	}
 }
 func run(ctx context.Context, address, directory string, automatic bool, launch func(string) error, output io.Writer) error {
-	runtime, err := app.Start(ctx, address, directory)
+	runtime, err := app.Start(context.WithoutCancel(ctx), address, directory)
 	if err != nil {
 		return err
 	}
@@ -36,6 +37,9 @@ func run(ctx context.Context, address, directory string, automatic bool, launch 
 	case <-runtime.Done():
 		err = runtime.Err()
 	case <-ctx.Done():
+	}
+	if n := runtime.PrepareExit(true); n > 0 {
+		fmt.Fprintf(output, "Agent 正在退出，%d 个未转入下载队列的内存请求将丢失。\n", n)
 	}
 	shutdown, cancel := context.WithTimeout(context.Background(), app.ShutdownTimeout)
 	defer cancel()

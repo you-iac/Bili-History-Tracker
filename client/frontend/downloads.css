@@ -1,0 +1,109 @@
+/* 下载队列、详情快捷反馈与共用下载设置。回放页样式在 local-videos.css。 */
+.dl-preferences,.dl-actions,.dl-feedback,.dl-dialog header,.dl-dialog footer,#dl .dl-heading,#dl .dl-items,#dl .dl-name-line{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.dl-preferences,.dl-feedback,.dl-dialog header,#dl .dl-heading{justify-content:space-between}
+.dl-preferences{padding:20px 25px;margin-bottom:20px}
+.dl-preferences h2,.dl-dialog h2{font-size:17px;margin:0}
+.dl-preferences p,.dl-dialog p{margin:7px 0 0;font-size:12px;color:#627795;line-height:1.75}
+.dl-feedback{padding:12px 16px;background:#e7f7f1;color:#186851;border-radius:10px;margin-bottom:16px;font-size:13px}
+.dl-feedback.dl-danger{color:#a43e23;background:#fff0e9}
+.dl-dialog{border:0;color:var(--ink);border-radius:18px;width:min(670px,94vw);max-height:90dvh;overflow:auto;padding:0;box-shadow:0 20px 60px #12294b35}
+.dl-dialog::backdrop{background:#11234466;backdrop-filter:blur(3px)}
+.dl-dialog form{padding:20px 24px 0}
+.dl-dialog header{position:sticky;top:0;z-index:1;background:white;padding:5px 0}
+#dl-paths{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+#dl-paths #dl-suggestion{grid-column:1/-1;margin-top:0}
+#dl-paths input{font-size:12px}
+.dl-dialog .dl-pending>fieldset,.dl-dialog .dl-pending>.dl-fields,.dl-dialog .dl-pending>#dl-mode-help{display:none}
+.dl-dialog fieldset{border:0;padding:0;margin:18px 0 0;min-width:0}
+.dl-dialog legend{font-size:13px;font-weight:600;margin-bottom:10px;padding:0}
+.dl-dialog label{display:grid;gap:7px;color:#3c5375;font-size:13px;min-width:0}
+.dl-dialog .dl-picks,.dl-dialog .dl-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.dl-dialog .dl-fields{margin-top:16px}
+.dl-dialog .dl-picks{grid-template-columns:1fr 1.35fr 1fr 1fr;gap:8px}
+.dl-dialog .dl-picks label,#dl-options label{display:flex;align-items:center;border:1px solid #dae3f1;padding:10px;border-radius:8px;cursor:pointer;overflow-wrap:anywhere}
+.dl-dialog .dl-picks label:has(:checked),#dl-options label:has(:checked){color:#2859c7;background:#f1f6ff;border-color:#aabff3}
+.dl-dialog input[type=checkbox]{width:16px;height:16px;margin:0;accent-color:var(--blue);flex-shrink:0}
+.dl-dialog input:not([type=checkbox]),.dl-dialog select{width:100%;padding:10px 11px;border-radius:8px;border:1px solid #d8e1ed;background:#fff;color:var(--ink);min-width:0}
+.dl-dialog :is(input,select):disabled{opacity:.55;background:#f2f5fa}
+.dl-dialog footer{position:sticky;bottom:0;background:white;padding-bottom:12px;justify-content:flex-end;margin-top:20px;padding-top:16px;border-top:1px solid var(--line)}
+.dl-dialog p:empty,#dl-note:empty{display:none}
+#dl-settings [hidden]{display:none}
+.dl-captions-row,.dl-dialog .dl-captions-row label{display:flex;flex-wrap:wrap;align-items:center;gap:7px;margin:0}
+.dl-captions-row{gap:16px;margin:12px 0;font-size:13px}
+#dl-captions small{color:#526885;line-height:1.6}
+#dl-captions,#dl-rules{padding:15px 16px 12px;border:1px solid #dce5f5;border-radius:12px;background:#f8faff}
+#dl-captions legend,#dl-rules legend{padding:0 6px;margin:0;color:#264a85}
+#dl-rules .dl-range{grid-template-columns:1fr 1.2fr 1fr;margin:0}
+#dl-rules .dl-range:has(#dl-count-field[hidden] + #dl-percent-field[hidden]){grid-template-columns:repeat(2,minmax(0,1fr))}
+#dl-like-help{grid-column:1/-1;color:#647998;font-size:12px;line-height:1.5;margin-top:-5px}
+#dl-priority{display:flex;align-items:center;align-self:end;min-height:40px;cursor:pointer}
+#dl-stop,#dl-stop label{display:flex;align-items:center}
+#dl-stop{gap:8px 20px;flex-wrap:wrap;margin-top:12px;padding-top:12px;border-top:1px solid #dce5f5}
+#dl-stop label:first-child{cursor:pointer;font-weight:600}
+#dl-stop input[type=number]{width:76px;padding:7px 8px}
+#dl-stop label:has(input:disabled){color:#647998}
+#dl-settings #dl-mode-help{background:#eaf1fe;color:#395b90;margin-top:12px}
+#dl-settings:has(#dl-mode option[value=full]:checked) #dl-mode-help{background:#fff3db;color:#8a5416}
+#dl-error{color:#ac4626}
+#dl-mode-help{padding:10px 12px;border-radius:8px;background:#f4f7fc}
+#dl-options div{max-height:180px;overflow:auto;display:grid;gap:5px}
+#dl-suggestion{overflow-wrap:anywhere}
+#dl .card{padding:22px;margin-bottom:18px;min-width:0;overflow-wrap:anywhere}
+#dl h2{font-size:18px;margin:0 0 12px}
+#dl form,#dl .dl-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+#dl .dl-start{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center}
+#dl .dl-start form{margin:0}
+#dl-summary,#dl-note{grid-column:1/-1;margin:0}
+#dl #dl-filter{width:auto;min-width:120px}
+#dl .dl-heading{border-bottom:1px solid var(--line);padding-bottom:14px}
+#dl .dl-heading h2{margin:0;font-size:16px}
+#dl-count{font-weight:400;color:#71819d;font-size:14px}
+#dl .dl-task{border-bottom:1px solid var(--line);padding:18px 0}
+#dl .dl-item[data-status="无数据"]{background:#fff7e4;color:#80530b}
+#dl .dl-item[data-status="无数据"] small{color:#80622d}
+#dl .dl-item .dl-phase{color:#1e56ba;font-weight:600}
+#dl .dl-history{margin-top:12px;background:#f7f9fc;border-radius:10px}
+#dl .dl-history>.dl-task{margin:0 16px;border-top:1px solid var(--line);border-bottom:none}
+#dl .dl-history>.dl-task .dl-name{font-size:14px}
+#dl .dl-history>summary,#dl .dl-diagnostics>summary{color:#3c5a87;cursor:pointer;font-size:13px;padding:10px 14px;width:fit-content}
+#dl .dl-diagnostics>summary{padding:6px 0 0;font-size:12px;text-decoration:underline;text-underline-offset:3px}
+#dl .dl-diagnostics small{margin-top:7px;line-height:1.5;font-size:12px}
+#dl .dl-diagnostics{overflow-wrap:anywhere}
+#dl .dl-task:last-child{border:0;padding-bottom:0}
+#dl .dl-name{font-weight:600;color:#213653}
+#dl .dl-name:hover{color:var(--blue)}
+#dl .dl-status{background:#edf1f6;color:#4b607b;padding:4px 9px;border-radius:14px;font-size:11px}
+#dl .dl-items{align-items:stretch;gap:8px;margin:12px 0}
+#dl .dl-item{flex:1 1 195px;background:#f6f8fc;color:#425773;border-radius:9px;padding:12px;font-size:12px;line-height:1.6}
+#dl .dl-items:has(.dl-diagnostics[open]){align-items:flex-start}
+#dl .dl-item[data-status="失败"],#dl .dl-item[data-status="部分完成"],#dl .dl-status[data-status="部分完成"],#dl .dl-status[data-status="失败"]{color:#943820;background:#fff0e9}
+#dl .dl-item[data-status="失败"] .dl-message{color:#943820}
+#dl .dl-item b{margin-right:8px}
+#dl [data-status="完成"],#dl [data-status="已复用"]{color:#12705c;background:#edf8f4}
+#dl [data-status="运行中"]{background:#eef4ff;color:#2456c4}
+#dl .dl-path,#dl small.dl-message{font-size:12px}
+#dl .dl-empty{padding:40px 10px;text-align:center;color:#627795;font-size:13px}
+#dl .dl-grow,#dl-search input{flex:1 1 230px;min-width:0}
+#dl input:not([type=checkbox]),#dl select{border:1px solid #dce5f5;padding:9px;border-radius:8px;max-width:100%;background:white;color:inherit}
+#dl small,#dl-note{display:block;color:#597298;font-size:13px;line-height:1.8}
+#dl .button{min-height:32px;padding:7px 12px}
+@media(max-width:700px){
+ .detail-navigation{flex-wrap:wrap}
+ .dl-dialog form{padding:18px}
+ #dl-paths,#dl-threads{grid-template-columns:1fr}
+ .dl-dialog .dl-fields{gap:8px}
+ #dl-rules{padding:12px}
+ #dl-rules .dl-range,#dl-conditions{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #dl-rules .dl-range>label:first-child{grid-column:1/-1}
+ #dl-size:has(:is(option[value=page],option[value=all]):checked){grid-column:1/-1}
+ #dl-rules input:not([type=checkbox]),#dl-rules select{padding:9px 6px}
+ #dl-priority{min-height:30px}
+ .dl-dialog .dl-picks{display:flex;flex-wrap:wrap;gap:5px}
+ .dl-dialog .dl-picks label{width:auto;margin:0;padding:9px 7px;gap:4px;font-size:12px}
+ .dl-dialog footer{position:sticky;bottom:0;background:#fff;padding:12px 0}
+ .dl-dialog form{padding-bottom:0}
+ #dl .dl-start{grid-template-columns:1fr}
+ #dl .card{padding:15px}
+ #dl input#dl-bv{flex-basis:100%;min-width:0}
+ #dl .dl-item,#dl .dl-grow{flex-basis:100%}
+}

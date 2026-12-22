@@ -62,6 +62,12 @@ UP 宽松卡片的投稿数、最近投稿与播放合计均由 [local_stats.go]
 - 已关注视频：本地私人关注中属于该 UP 的视频，包括该 UP 扫描上下文中的合作投稿。已关注但从未获取任何归属资料的旧条目暂不猜测归属，刷新或重新获取投稿后可关联。
 - 未关注投稿：当前 UP 扫描中已经获取且尚未本地关注的视频；支持同样的搜索、排序、卡片密度、分页和逐条关注。
 
+两个列表都可以在投稿卡片上点「下载」，按[本机下载设置](client-local-download.md)将该视频加入队列。页面保留当前筛选、页码和关注状态。列表响应的 `download_stages` 按本页 BV 返回临时受理阶段或正式活动状态。点击提示可查看队列，转入失败时可在队列重试或取消。已验证的本地视频优先显示回放入口。
+
+本机已有视频的卡片显示「✓ 已下载」，点击打开该稿件的本地回放。多 P 投稿有一个分 P 可用就显示此标记。评论或弹幕失败不影响视频标记，仅保存评论或弹幕的投稿仍可下载视频。列表刷新时，已保存的成品优先于迟到的入队提示。
+
+[投稿列表接口](../client/agent/internal/httpapi/library.go)在分页后调用 [DownloadedVideos](../client/agent/internal/download/browse.go)，只检查本页 BV 对应的本地归档。读取清单和资料后，核对 MP4 是普通文件、大小非零且与清单一致。轮询不读取整部视频计算摘要。文件丢失或大小不符时，下次刷新会恢复下载入口。
+
 点击“获取全部视频”或“获取全部未关注视频”留在详情，显式启动原扫描任务并切换到未关注列表；支持进度、停止和继续。无 Cookie 时展示设置入口。扫描仍是全局单任务，另一 UP 正在扫描时不会在当前详情停止别人的任务；浏览页面不会自动发起平台扫描。
 
 “全部”仍指登录态接口可枚举的可见投稿。部分、失败、取消或中断状态不称为完整；扫描标题、封面、播放量和发布时间来自平台分页。新发现投稿没有历史日采样，“最近热门”的历史增量保持未知。平台未提供播放量或封面时保留未知或占位。
@@ -112,7 +118,7 @@ UP 宽松卡片的投稿数、最近投稿与播放合计均由 [local_stats.go]
 | `POST /api/follows/refresh?kind=creator或video&id=...` | 同步最多24个当前页ID，显式ID先核对；缺省最多24项只同步摘要，受CSRF保护 |
 | `GET /api/follows?kind=video&q=&sort=published&owner=123&page=1` | 链接归一化、本地全量排序和归属过滤，仍每页20条 |
 | `GET /api/remote/catalog?kind=video&q=&sort=hot&owner=123&page=1` | 向8181公共目录透传排序和 UP 归属，补本地关注标记 |
-| `GET /api/creator-videos/{UID}?scope=followed或discovered&q=&sort=published&page=1` | 只读组合 `catalog/job/configured/busy_elsewhere`，不启动扫描 |
+| `GET /api/creator-videos/{UID}?scope=followed或discovered&q=&sort=published&page=1` | 保留 `catalog/job/configured/busy_elsewhere`，`downloaded` 为本页已下载视频的 BV 数组，旧版未返回时按空数组处理。读取不启动扫描或下载 |
 | `POST /api/scan`、取消、继续 | 复用原有扫描路径；详情不跳转 |
 | `POST /api/follows` | 若视频来自当前扫描，同时保留私人投稿来源上下文 |
 
