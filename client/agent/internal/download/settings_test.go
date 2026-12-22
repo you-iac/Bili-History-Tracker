@@ -75,11 +75,12 @@ func TestQuickHotBudget(t *testing.T) {
 	call("PUT", "downloads/settings", `{"smart_stop":true,"empty_page_limit":4}`, 200)
 	call("PUT", "downloads/settings", `{"empty_page_limit":0}`, 400)
 	call("POST", "downloads/quick", `{"BV":"BV17x411w7KC"}`, 200)
-	if len(s.state.Tasks) != 1 || s.state.Tasks[0].HotLimit != 3 || len(s.state.Tasks[0].Items) != 1 {
-		t.Fatal(s.state.Tasks)
+	pending := s.rowsLocked()
+	if len(pending) != 1 || pending[0].HotLimit != 3 || !pending[0].Volatile || len(s.state.Tasks) != 0 {
+		t.Fatal(pending)
 	}
 	call("PUT", "downloads/settings", `{"hot_limit":1,"smart_stop":false}`, 200)
-	if rule := s.state.Tasks[0].rule(); !rule.SmartStop || rule.EmptyPageLimit != 4 {
+	if rule := pending[0].rule(); !rule.SmartStop || rule.EmptyPageLimit != 4 {
 		t.Fatal("入队规则没有冻结", rule)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
@@ -91,6 +92,13 @@ func TestQuickHotBudget(t *testing.T) {
 		raw := call("GET", "downloads", "", 200)
 		if e = json.Unmarshal([]byte(raw), &state); e != nil {
 			t.Fatal(e)
+		}
+		if len(state.Tasks[0].Items) == 0 {
+			if i > 200 || state.Tasks[0].Status == "失败" {
+				t.Fatal(raw)
+			}
+			time.Sleep(20 * time.Millisecond)
+			continue
 		}
 		it := state.Tasks[0].Items[0]
 		if state.Tasks[0].Status == "完成" {

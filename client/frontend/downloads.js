@@ -157,15 +157,16 @@ function initSettings(api,write,afterSave){
     try{
       if(subtitles&&(!sub.human&&!sub.ai||!sub.srt&&!sub.database&&!sub.raw))throw Error('字幕来源和保存格式各至少选择一项。');
       if(subtitles&&!languages)throw Error('请填写字幕语言代码。');
+      let receipt;
       if(custom){
         const pages=video||danmaku||subtitles?[...choices.querySelectorAll('input:checked')].map(el=>+el.value):[];
         if((video||danmaku||subtitles)&&!pages.length)throw Error('请选择分 P。');
-        await write('/api/downloads',{BV:custom.Bvid,Pages:pages,Video:video,Comments:comments,Danmaku:danmaku,Subtitles:subtitles,Subtitle:subtitles?sub:undefined,Height:height,Rule:comments?rule:undefined});
+        receipt=await submit(api,'/api/downloads',{BV:custom.Bvid,Pages:pages,CIDs:pages.map(p=>custom.Pages[p-1].CID),Video:video,Comments:comments,Danmaku:danmaku,Subtitles:subtitles,Subtitle:subtitles?sub:undefined,Height:height,Rule:comments?rule:undefined});
       }else{
         await write('/api/downloads/settings',{root:$('root').value.trim(),tools:$('tools').value.trim(),
           video,comments,danmaku,subtitles,subtitle_options:sub,height,parts:$('parts').value,...rule},'PUT');
       }
-      dialog.close();afterSave(!!custom);
+      dialog.close();afterSave(receipt);
     }catch(e){$('error').textContent=e.message;}
     finally{saving=$('submit').disabled=false;}
   };
@@ -182,7 +183,7 @@ export function taskGroups(tasks,scope=''){
   });
   const active=[],history=[];
   for(const entries of groups.values()){
-    const current=t=>Number(scopes.active.includes(t.Status)||t.Status==='已暂停');
+    const current=t=>t.Volatile?2:Number(scopes.active.includes(t.Status)||t.Status==='已暂停');
     entries.sort((a,b)=>current(b.task)-current(a.task)||b.task.Created-a.task.Created||b.index-a.index);
     const [{task,index},...previous]=entries;
     if(scope&&!scopes[scope]?.includes(task.Status))continue;
@@ -224,7 +225,7 @@ function diagnostics(it,key,open){
 
 function taskRow(t,act,available,open,previous=false){
   const row=node('article','','dl-task'),header=node('div','','dl-row'),info=node('div','','dl-grow');
-  const status=node('span',t.Status,'dl-status');
+  const status=node('span',t.Stage||t.Status,'dl-status');
   status.dataset.status=t.Status;
   const link=node('a',t.Info.Title||t.BV,'dl-name');link.href='#videos/'+t.BV;
   const name=node('div','','dl-name-line');name.append(status,link);
@@ -235,7 +236,13 @@ function taskRow(t,act,available,open,previous=false){
     watch.href='#local/'+t.BV;
     header.append(watch);
   }
-  if(!previous)for(const action of controls[t.Status]||['retry'])header.append(button(actionTitles[action],()=>act(t.ID,action)));
+  if(t.Volatile){
+    const retry=t.NextAttemptAt&&t.Status==='等待中'?'下次尝试 '+date(t.NextAttemptAt):'';
+    const hint=[t.Message,retry].filter(Boolean).join(' · ');
+    if(hint)info.append(node('small',hint,'dl-message'));
+  }
+  const actions=t.Volatile&&t.Status==='失败'?['retry','cancel']:controls[t.Status]||['retry'];
+  if(!previous)for(const action of actions)header.append(button(actionTitles[action],()=>act(t.ID,action)));
   row.append(header);
   const items=node('div','','dl-items');
   for(const it of t.Items){
@@ -275,15 +282,38 @@ function taskRow(t,act,available,open,previous=false){
 }
 
 // 列表、详情和下载页共用入口。只传 BV，由 Agent 读取入队时的下载设置。
+// 仅在提交应答丢失后保留原键，用户主动重试时才会重发。
+const uncertain=new Map();
+async function submit(api,path,data){
+  const body=JSON.stringify(data),key=path+body;
+  const id=uncertain.get(key)||globalThis.crypto?.randomUUID?.();
+  try{
+    const result=await api(path,{method:'POST',body,headers:id?{'Idempotency-Key':id}:{}});
+    uncertain.delete(key);
+    return result;
+  }catch(error){
+    if(!error.transport)throw error;
+    if(id){
+      if(uncertain.size>=256)uncertain.delete(uncertain.keys().next().value);
+      uncertain.set(key,id);
+    }
+    throw Object.assign(Error('提交结果待确认，请重连后核对下载队列。'),{uncertain:true});
+  }
+}
 export function quickDownload(api,BV){
-  return api('/api/downloads/quick',{method:'POST',body:JSON.stringify({BV})});
+  return submit(api,'/api/downloads/quick',{BV});
+}
+function receiptText(result){
+  if(result.volatile)return (result.existing?'该投稿已有请求，':'已受理，')+(result.stage||'待转入')+'。转入前请保持 Agent 运行。';
+  return result.existing?'该投稿已有任务 · '+result.status:'已加入下载队列。';
 }
 
 export function initDownloads(api,notify){
   const write=(path,data={},method='POST')=>api(path,{method,body:JSON.stringify(data)});
-  let active=false,version=0,detailSeq=0,selected='',busy=false,last='';
+  let active=false,version=0,detailSeq=0,selected='',busy=false,last='',watchID='';
   const dialog=initSettings(api,write,added=>{
-    const text=added?'已提交下载任务。':'下载设置已保存。';
+    const text=added?receiptText(added):'下载设置已保存。';
+    watchID=added?.volatile?added.id:'';
     if(location.hash==='#downloads'){
       if(added)$('filter').value='';
       $('note').textContent=text;
@@ -315,7 +345,7 @@ export function initDownloads(api,notify){
     busy=$('detail').disabled=true;$('detail').textContent='正在加入…';$('feedback').hidden=true;
     try{
       const result=await quickDownload(api,selected);
-      if(token===detailSeq)feedback(result.existing?'该投稿已有任务 · '+result.status:'已加入下载队列，可继续浏览。');
+      if(token===detailSeq)feedback(receiptText(result));
     }catch(e){if(token===detailSeq)feedback(e.message,true);}
     finally{if(token===detailSeq){busy=false;$('detail').disabled=!active;$('detail').textContent='↓ 下载投稿';}}
   };
@@ -323,28 +353,36 @@ export function initDownloads(api,notify){
   $('search').onsubmit=run(async()=>{
     const btn=$('search').querySelector('button');
     if(btn.disabled)return;
-    btn.disabled=true;$('note').textContent='正在读取投稿…';
+    btn.disabled=true;watchID='';$('note').textContent='正在提交…';
     try{
       const result=await quickDownload(api,$('bv').value.trim());
-      $('note').textContent=result.existing?'该投稿已有任务 · '+result.status:'已加入下载队列。';
+      $('note').textContent=receiptText(result);watchID=result.volatile?result.id:'';
       $('filter').value='';await refresh();
     }finally{btn.disabled=false;}
   });
   $('custom').onclick=()=>{if($('bv').reportValidity())dialog($('bv').value.trim());};
   async function act(id,action){
-    await write('/api/downloads/'+id+'/'+action);$('note').textContent='';await refresh();
+    await write('/api/downloads/'+id+'/'+action);watchID='';$('note').textContent='';await refresh();
   }
   async function refresh(){
     const id=++version;
     const [state,settings]=await Promise.all([api('/api/downloads'),api('/api/downloads/settings').catch(()=>null)]);
     if(version!==id)return;
     const scope=$('filter').value;
+    if(watchID){
+      const item=state.Tasks?.find(t=>t.ID===watchID);
+      if(item){
+        $('note').textContent=item.Volatile?'已受理，'+item.Stage+'。转入前请保持 Agent 运行。':'已加入下载队列。';
+        if(!item.Volatile)watchID='';
+      }else{watchID='';$('note').textContent='未查到刚才的受理记录，请核对队列。';}
+    }
     const key=JSON.stringify([scope,state,settings]);if(last===key)return;
     $('summary').textContent=settings?'默认下载  ·  '+downloadSummary(settings):'下载设置读取失败，请检查 config.json。';
     const tasks=$('tasks'),all=state.Tasks||[];
     const groups=taskGroups(all,scope);
     const attempts=groups.reduce((n,g)=>n+1+g.previous.length,0);
-    $('count').textContent=groups.length+' 个投稿 · '+attempts+' 次任务';
+    const pending=all.filter(t=>t.Volatile).length;
+    $('count').textContent=groups.length+' 个投稿 · '+attempts+' 次任务'+(pending?' · 退出 Agent 会丢失 '+pending+' 个未转入请求':'');
     const open=new Set([...tasks.querySelectorAll('details[open]')].map(el=>el.dataset.fold));
     tasks.replaceChildren();
     if(!groups.length)tasks.append(node('p',all.length?'没有符合筛选条件的任务。':'暂无任务。可以在视频详情直接下载，或在上方输入 BV 号。','dl-empty'));

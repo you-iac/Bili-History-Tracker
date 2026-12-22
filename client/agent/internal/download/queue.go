@@ -1,19 +1,18 @@
-// Package download 管理本机下载队列、可迁移投稿与只读播放。见 docs/client-local-download.md。
+// Package download 管理内存受理、正式下载队列、可迁移投稿与只读播放。
+// 见 docs/client-local-download.md 和 docs/client-download-intake.md。
 // 队列连接只在持锁期间打开，切换工作目录与写入串行，媒体留在创建任务时的目录。
 package download
 
 import (
 	"bili-history-tracker/client/agent/internal/bilibili"
+	"bytes"
 	"context"
-	"crypto/rand"
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	_ "modernc.org/sqlite"
 	"net/url"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -77,6 +76,7 @@ type State struct {
 	Cursors  map[string]string
 }
 type Service struct {
+	intake    intakeState
 	moving    bool
 	mu, files sync.Mutex
 	state     State
@@ -104,6 +104,7 @@ func dbAt(path string) (*sql.DB, error) {
 // New 恢复中断任务，保留暂停和取消状态。调用方应先准备工作目录中的 config.json。
 func New(dir, cookie func() string, api *bilibili.Client) (*Service, error) {
 	s := &Service{dir: dir, cookie: cookie, api: api, wake: make(chan struct{}, 1)}
+	s.initIntake()
 	s.state.Archives = map[string]Archive{}
 	db, e := dbAt(filepath.Join(dir(), "downloads.db"))
 	if e != nil {
@@ -132,6 +133,7 @@ func New(dir, cookie func() string, api *bilibili.Client) (*Service, error) {
 	if s.state.Archives == nil {
 		s.state.Archives = map[string]Archive{}
 	}
+	s.refreshIndex()
 	return s, s.initSettings(b)
 }
 func (s *Service) save() error {
@@ -145,8 +147,16 @@ func (s *Service) save() error {
 	}
 	defer db.Close()
 	_, e = db.Exec("INSERT OR REPLACE INTO queue VALUES(1,?)", b)
+	if e != nil {
+		// 写入结果不明时用同一条单行记录核对全部提交字节，禁止凭旧内存覆盖已提交结果。
+		var saved []byte
+		if db.QueryRow("SELECT data FROM queue WHERE id=1").Scan(&saved) == nil && bytes.Equal(saved, b) {
+			e = nil
+		}
+	}
 	s.fault = e
 	if e == nil {
+		s.refreshIndex()
 		select {
 		case s.wake <- struct{}{}:
 		default:
@@ -157,6 +167,9 @@ func (s *Service) save() error {
 func (s *Service) mutate(fn func() error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.mutateLocked(fn)
+}
+func (s *Service) mutateLocked(fn func() error) error {
 	old, _ := json.Marshal(s.state)
 	if e := fn(); e != nil {
 		return e
@@ -176,9 +189,20 @@ func (s *Service) Switch(fn func() error) error {
 		s.mu.Unlock()
 		return errors.New("正在切换工作目录")
 	}
+	s.intake.mu.Lock()
+	if len(s.intake.q.List()) != 0 {
+		s.intake.mu.Unlock()
+		s.mu.Unlock()
+		return errors.New("请先等待待转入的下载请求处理完成，或取消后再切换工作目录")
+	}
+	s.intake.blocked = true
+	s.intake.mu.Unlock()
 	s.moving = true
 	defer func() {
 		s.moving = false
+		s.intake.mu.Lock()
+		s.intake.blocked = false
+		s.intake.mu.Unlock()
 		select {
 		case s.wake <- struct{}{}:
 		default:
@@ -209,12 +233,14 @@ func (s *Service) Switch(fn func() error) error {
 	return fn()
 }
 func (s *Service) preview(ctx context.Context, bv string) (Info, string, error) {
+	return s.previewWith(ctx, bv, s.cookie())
+}
+func (s *Service) previewWith(ctx context.Context, bv, cookie string) (Info, string, error) {
 	var v Info
-	cookie := s.cookie()
 	if cookie == "" {
 		return v, "", errors.New("请先设置本机 Cookie")
 	}
-	a, k, e := s.api.Login(ctx, cookie)
+	a, k, e := s.login(ctx, cookie)
 	if e != nil {
 		return v, "", e
 	}
@@ -233,104 +259,91 @@ func (s *Service) preview(ctx context.Context, bv string) (Info, string, error) 
 	return v, a.ID, nil
 }
 
-type submission struct {
-	ID       string `json:"id"`
-	Existing bool   `json:"existing"`
-	Status   string `json:"status"`
+// validateOptions 只验证本地输入，分 P 上界在取得详情后检查。
+func validateOptions(o *Options, settings Settings, parts string) error {
+	if o.Subtitles {
+		if o.Subtitle == (SubtitleOptions{}) {
+			o.Subtitle = settings.Subtitle
+		}
+		if e := o.Subtitle.validate(); e != nil {
+			return e
+		}
+	} else {
+		o.Subtitle = SubtitleOptions{}
+	}
+	if o.Rule != nil {
+		if !o.Comments {
+			return errors.New("请启用评论下载")
+		}
+		// 旧版单次下载请求没有智能停止选项。
+		if !o.Rule.SmartStop && o.Rule.EmptyPageLimit == 0 {
+			o.Rule.EmptyPageLimit = defaultEmptyPageLimit
+		}
+		if e := o.Rule.validate(); e != nil {
+			return e
+		}
+		o.applyRule()
+	}
+	if o.HotLimit < 0 || o.HotLimit > 1000 || o.HotLimit > 0 && o.Full {
+		return errors.New("热门评论数量或模式无效")
+	}
+	if o.Height == 0 {
+		o.Height = 1080
+	}
+	if o.Height < 144 || o.Height > 4320 {
+		return errors.New("清晰度无效")
+	}
+
+	if !o.Comments && !o.Video && !o.Danmaku && !o.Subtitles || parts == "" && len(o.Pages) == 0 && (o.Video || o.Danmaku || o.Subtitles) {
+		return errors.New("请勾选下载内容和对应分 P")
+	}
+	seen := map[int]bool{}
+	for _, p := range o.Pages {
+		if p < 1 || seen[p] {
+			return errors.New("分 P 无效")
+		}
+		seen[p] = true
+	}
+	return nil
 }
 
-func (s *Service) enqueue(o Options, v Info, account string, quick bool) (submission, error) {
-	var result submission
-	err := s.mutate(func() error {
-		settings, err := s.readSettings()
-		if err != nil {
-			return err
+func buildItems(t *Task) error {
+	o, v := t.Options, t.Info
+	add := func(kind string, page int) {
+		t.Items = append(t.Items, Item{Kind: kind, Page: page, Status: "等待中"})
+	}
+	if o.Comments {
+		add("评论", 0)
+	}
+
+	for _, p := range o.Pages {
+		if p < 1 || p > len(v.Pages) {
+			return errors.New("分 P 无效")
 		}
-		if quick {
-			o = settings.options(v)
-		}
+
 		if o.Subtitles {
-			if o.Subtitle == (SubtitleOptions{}) {
-				o.Subtitle = settings.Subtitle
-			}
-			if e := o.Subtitle.validate(); e != nil {
-				return e
-			}
-		} else {
-			o.Subtitle = SubtitleOptions{}
+			add("字幕", p)
 		}
-		if o.Rule != nil {
-			if !o.Comments {
-				return errors.New("请启用评论下载")
-			}
-			// 旧版单次下载请求没有智能停止选项。
-			if !o.Rule.SmartStop && o.Rule.EmptyPageLimit == 0 {
-				o.Rule.EmptyPageLimit = defaultEmptyPageLimit
-			}
-			if e := o.Rule.validate(); e != nil {
-				return e
-			}
-			o.applyRule()
+		if o.Danmaku {
+			add("弹幕", p)
 		}
-		if o.HotLimit < 0 || o.HotLimit > 1000 || o.HotLimit > 0 && o.Full {
-			return errors.New("热门评论数量或模式无效")
+		if o.Video {
+			add("视频", p)
 		}
-		root := settings.Root
-		if a, ok := s.state.Archives[o.BV]; ok {
-			root = filepath.Dir(a.Dir)
-		}
-		if !filepath.IsAbs(root) {
-			return errors.New("请先设置视频目录")
-		}
-		if o.Height == 0 {
-			o.Height = 1080
-		}
-		if o.Height < 144 || o.Height > 4320 {
-			return errors.New("清晰度无效")
-		}
-		t := Task{Options: o, Info: v, ID: fmt.Sprintf("%x", rand.Text()), Account: account, Created: time.Now().Unix(), Dir: filepath.Join(root, o.BV), Status: "等待中"}
-		for _, old := range s.state.Tasks {
-			if old.BV == o.BV && (old.Status == "运行中" || old.Status == "等待中" || old.Status == "已暂停") {
-				if old.Account != account || old.Video != o.Video || old.Comments != o.Comments || old.Danmaku != o.Danmaku || old.Subtitles != o.Subtitles || old.Subtitle != o.Subtitle || old.rule() != o.rule() || old.Height != o.Height || old.Full != o.Full || !slices.Equal(old.Pages, o.Pages) {
-					return errors.New("同一投稿已有不同选项的任务，请等待结束或先取消")
-				}
-				result = submission{old.ID, true, old.Status}
-				return nil
-			}
-		}
-		add := func(kind string, page int) {
-			t.Items = append(t.Items, Item{Kind: kind, Page: page, Status: "等待中"})
-		}
-		if o.Comments {
-			add("评论", 0)
-		}
-		seen := map[int]bool{}
-		for _, p := range o.Pages {
-			if p < 1 || p > len(v.Pages) || seen[p] {
-				return errors.New("分 P 无效")
-			}
-			seen[p] = true
-			if o.Subtitles {
-				add("字幕", p)
-			}
-			if o.Danmaku {
-				add("弹幕", p)
-			}
-			if o.Video {
-				add("视频", p)
-			}
-		}
-		if len(t.Items) == 0 || len(o.Pages) == 0 && (o.Video || o.Danmaku || o.Subtitles) {
-			return errors.New("请勾选下载内容和对应分 P")
-		}
-		result = submission{t.ID, false, t.Status}
-		s.state.Tasks = append(s.state.Tasks, t)
-		return nil
-	})
-	return result, err
+	}
+	if len(t.Items) == 0 || len(o.Pages) == 0 && (o.Video || o.Danmaku || o.Subtitles) {
+		return errors.New("请勾选下载内容和对应分 P")
+	}
+
+	return nil
 }
 func (s *Service) control(id, action string) error {
-	return s.mutate(func() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.intake.q.Lookup(id); ok && !s.accepted(id) {
+		return s.intake.q.Control(id, action)
+	}
+	return s.mutateLocked(func() error {
 		for i := range s.state.Tasks {
 			t := &s.state.Tasks[i]
 			if t.ID != id {
@@ -359,6 +372,9 @@ func (s *Service) control(id, action string) error {
 				}
 				return nil
 			case "resume", "retry":
+				if s.pendingBV(t.BV) {
+					return errors.New("已有同一投稿的待转入请求")
+				}
 				for j, other := range s.state.Tasks {
 					if other.BV == t.BV && j != i && (other.Created > t.Created || j > i && other.Created == t.Created || other.Status == "等待中" || other.Status == "运行中" || other.Status == "已暂停") {
 						return errors.New("已有同稿件的新任务，请从本地视频库重新更新")
@@ -399,6 +415,9 @@ func (s *Service) checkpoint(t *Task, i int, next string) error {
 
 // Run 在 Agent 生命周期内领取任务，分页事务和已完成子项可跨重启复用。
 func (s *Service) Run(ctx context.Context) {
+	done := make(chan struct{})
+	go func() { defer close(done); s.consume(ctx) }()
+	defer func() { <-done; s.intake.q.Close() }()
 	for ctx.Err() == nil {
 		s.mu.Lock()
 		var t Task
@@ -465,7 +484,7 @@ func (s *Service) progressLocked(t *Task, i int) error {
 func number(i int64) string { return strconv.FormatInt(i, 10) }
 func (s *Service) execute(ctx context.Context, t *Task, tools string, configErr error) {
 	cookie := s.cookie()
-	a, k, login := s.api.Login(ctx, cookie)
+	a, k, login := s.login(ctx, cookie)
 	if login == nil && (cookie == "" || a.ID != t.Account) {
 		login = errors.New("请恢复原下载账号")
 	}

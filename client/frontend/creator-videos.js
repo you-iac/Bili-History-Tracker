@@ -11,6 +11,7 @@ export function initCreatorVideos({api,notify,onAdd,onChanged,onSyncSummaries,im
   let result={items:[],page:1,total:0,limit:20},job=null,configured=false,elsewhere=false;
   let view=0,progress='',followErrors=new Map();
   const downloads=new Map(),visibleDownloads=new Map();
+  let submissionVersion=0;
   const running=()=>job?.state==='running'||job?.state==='cancelling';
   function controls(){
     const disabled=!connected||working;
@@ -52,7 +53,7 @@ export function initCreatorVideos({api,notify,onAdd,onChanged,onSyncSummaries,im
       button.setAttribute('aria-label',button.textContent+' '+(name||id));
       link.hidden=!label;link.textContent=label||'';
       link.href=state?.local?'#local/'+id:'#downloads';
-      link.title=state?.local?'打开本地回放':'查看下载队列';
+      link.title=state?.local?'打开本地回放':state?.volatile?'仅保存在 Agent 内存中，点击查看下载队列':'查看下载队列';
       link.setAttribute('aria-label',[label,name||id,link.title].join(' '));
       error.textContent=state?.error||'';error.hidden=!state?.error;
     }
@@ -64,10 +65,10 @@ export function initCreatorVideos({api,notify,onAdd,onChanged,onSyncSummaries,im
       try{
         const data=await quickDownload(api,id);
         if(downloads.get(id)!==pending)return;
-        downloads.set(id,{queued:data.existing?(data.status==='已暂停'?'已暂停':'已在队列'):'✓ 已加入'});
+        downloads.set(id,{version:++submissionVersion,volatile:data.volatile,queued:data.stage||(data.existing?(data.status==='已暂停'?'已暂停':'已在队列'):'✓ 已加入')});
       }catch(e){
         if(downloads.get(id)!==pending)return;
-        downloads.set(id,{error:e.message||'未能加入下载队列'});
+        downloads.set(id,{queued:e.uncertain?'结果待确认':'',error:e.message||'未能加入下载队列'});
       }
       visibleDownloads.get(id)?.();
     });
@@ -99,16 +100,19 @@ export function initCreatorVideos({api,notify,onAdd,onChanged,onSyncSummaries,im
   }
   async function load(force=false){
     if(!uid||!connected)return;
-    const token=++sequence,owner=uid;loading=true;controls();$('creator-videos-loading').hidden=false;
+    const token=++sequence,owner=uid,version=submissionVersion;loading=true;controls();$('creator-videos-loading').hidden=false;
     try{
       const data=await api(`/api/creator-videos/${owner}?`+new URLSearchParams({scope,sort,q,page:String(page),limit:String(pageLimits[$('creator-videos-size').value]||20)}));
       if(token!==sequence||owner!==uid)return;
       // 列表本身没变时也要更新按钮。已发布的本地视频优先于迟到的入队应答。
       const saved=new Set(data.downloaded);
       for(const {id} of data.catalog.items){
-        if(saved.has(id)===Boolean(downloads.get(id)?.local))continue;
+        const previous=downloads.get(id),stage=data.download_stages?.[id];
         if(saved.has(id))downloads.set(id,{local:true});
-        else downloads.delete(id);
+        else if(previous?.version>version)continue;
+        else if(stage)downloads.set(id,{queued:stage.stage||stage.status,volatile:stage.volatile,error:stage.message});
+        else if(previous?.local||data.download_stages&&previous?.queued)downloads.delete(id);
+        else continue;
         visibleDownloads.get(id)?.();
       }
       render(data,force);$('creator-videos-error').hidden=true;lastRead=Date.now();

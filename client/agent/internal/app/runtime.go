@@ -27,6 +27,7 @@ const ShutdownTimeout = 10 * time.Second
 // Runtime 拥有一组本地服务；Shutdown 可并发重复调用，退出完成前不会释放目录锁。
 type Runtime struct {
 	store             *localstate.Store
+	downloads         *download.Service
 	scanner           *scanner.Service
 	server            *http.Server
 	address, token    string
@@ -78,7 +79,7 @@ func Start(parent context.Context, address, directory string) (*Runtime, error) 
 		return nil, err
 	}
 	collection.PrepareConfig()
-	downloads, err := download.New(func() string { return store.DirectoryInfo().Directory }, service.DownloadCookie, platform)
+	downloads, err := download.New(store.Directory, service.DownloadCookie, platform)
 	if err != nil {
 		_ = listener.Close()
 		service.Close()
@@ -87,7 +88,7 @@ func Start(parent context.Context, address, directory string) (*Runtime, error) 
 	}
 	handler.Downloads(downloads)
 	ctx, cancel := context.WithCancel(parent)
-	r := &Runtime{store: store, scanner: service, address: listener.Addr().String(), token: handler.BootstrapToken(), cancel: cancel, done: make(chan struct{}), stopped: make(chan struct{})}
+	r := &Runtime{store: store, downloads: downloads, scanner: service, address: listener.Addr().String(), token: handler.BootstrapToken(), cancel: cancel, done: make(chan struct{}), stopped: make(chan struct{})}
 	r.server = &http.Server{Handler: r.guard(handler), BaseContext: func(net.Listener) context.Context { return ctx }, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 20 * time.Second, WriteTimeout: 95 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10}
 	r.workers.Add(3)
 	go func() { defer r.workers.Done(); downloads.Run(ctx) }()
@@ -117,7 +118,7 @@ func (r *Runtime) Address() string { return r.address }
 // BrowserURL 含本次启动密钥，只能交给用户主动的本地浏览器打开操作。
 func (r *Runtime) BrowserURL() string     { return "http://" + r.address + "/#token=" + r.token }
 func (r *Runtime) BootstrapToken() string { return r.token }
-func (r *Runtime) Directory() string      { return r.store.DirectoryInfo().Directory }
+func (r *Runtime) Directory() string      { return r.store.Directory() }
 func (r *Runtime) Done() <-chan struct{}  { return r.done }
 func (r *Runtime) Err() error {
 	<-r.done
@@ -126,6 +127,9 @@ func (r *Runtime) Err() error {
 	}
 	return r.serveErr
 }
+
+// PrepareExit 暂停下载受理并返回退出将丢失的请求数。用户取消退出时传 false 恢复。
+func (r *Runtime) PrepareExit(exiting bool) int { return r.downloads.PrepareExit(exiting) }
 
 // Shutdown 停止接纳、取消工作并等待落盘。ctx 超时只结束等待，清理继续持有目录锁。
 // 入口若随后退出进程，应明确报告未完成收尾，不能将超时当作全部保存成功。

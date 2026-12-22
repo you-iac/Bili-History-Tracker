@@ -84,7 +84,7 @@ func (s *Service) organize(bv string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	a, ok := s.state.Archives[bv]
-	if !ok || s.moving {
+	if !ok || s.moving || s.pendingBV(bv) {
 		return invalid
 	}
 	for _, t := range s.state.Tasks {

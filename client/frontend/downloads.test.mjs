@@ -98,4 +98,13 @@ test('详情下载仅提交 BV，连点只发一次，切换视频后不显示�
   assert.equal(btn.disabled,false);
   const third=btn.onclick();calls[2].resolve({existing:true,status:'已暂停'});await third;
   assert.match(get('dl-feedback span').textContent,/已暂停/);
+  const fourth=btn.onclick();
+  calls[3].reject(Object.assign(Error('offline'),{transport:true}));await fourth;
+  assert.match(get('dl-feedback span').textContent,/结果待确认/);
+  const fifth=btn.onclick();
+  assert.ok(calls[4].opts.headers['Idempotency-Key']);
+  assert.equal(calls[3].opts.headers['Idempotency-Key'],calls[4].opts.headers['Idempotency-Key']);
+  calls[4].resolve({id:'queued',volatile:true,stage:'待转入'});await fifth;
+  assert.match(get('dl-feedback span').textContent,/已受理，待转入/);
+  assert.doesNotMatch(get('dl-feedback span').textContent,/已加入/);
 });

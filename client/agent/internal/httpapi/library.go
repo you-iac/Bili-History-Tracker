@@ -261,10 +261,12 @@ func (s *Server) creatorVideos(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	downloaded := []string{}
+	var stages any = map[string]any{}
 	if s.downloads != nil {
 		downloaded = s.downloads.DownloadedVideos(r.Context(), ids)
+		stages = s.downloads.Stages(ids)
 	}
-	writeJSON(w, 200, map[string]any{"catalog": data, "downloaded": downloaded, "job": result.Job, "configured": s.service.Config().Configured, "busy_elsewhere": elsewhere})
+	writeJSON(w, 200, map[string]any{"catalog": data, "downloaded": downloaded, "download_stages": stages, "job": result.Job, "configured": s.service.Config().Configured, "busy_elsewhere": elsewhere})
 }
 func boundedLimit(r *http.Request, name string) (int, error) {
 	raw := r.URL.Query().Get(name)

@@ -3,6 +3,7 @@ package download
 
 import (
 	"bili-history-tracker/client/agent/internal/browser"
+	"bili-history-tracker/client/agent/internal/taskqueue"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -20,14 +21,22 @@ func send(w http.ResponseWriter, v any) {
 }
 func fail(w http.ResponseWriter, e error) {
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(400)
-	send(w, map[string]any{"error": map[string]string{"message": e.Error(), "code": "download"}})
+	code, status := "download", http.StatusBadRequest
+	if errors.Is(e, taskqueue.ErrFull) {
+		code, status = "queue_full", http.StatusTooManyRequests
+	}
+	w.WriteHeader(status)
+	send(w, map[string]any{"error": map[string]string{"message": e.Error(), "code": code}})
 }
 
 var invalid = errors.New("下载参数或本地记录无效")
 
 func input(r *http.Request, v any) bool {
-	d := json.NewDecoder(io.LimitReader(r.Body, 65536))
+	b, err := io.ReadAll(io.LimitReader(r.Body, 65537))
+	if err != nil || len(b) > 65536 {
+		return false
+	}
+	d := json.NewDecoder(bytes.NewReader(b))
 	d.DisallowUnknownFields()
 	return d.Decode(v) == nil && d.Decode(new(any)) == io.EOF
 }
@@ -67,14 +76,15 @@ func (s *Service) Routes(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("GET /api/downloads", func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
-		state := s.state
-		state.Cursors = nil
+		tasks := s.rowsLocked()
 		// 兼容旧网页读取目录。运行队列不再持久化偏好。
 		v, _ := s.readSettings()
 		b, e := json.Marshal(struct {
-			State
+			Inbox       intakeStats
+			Tasks       []row
+			Archives    map[string]Archive
 			Root, Tools string
-		}{state, v.Root, v.Tools})
+		}{s.stats(), tasks, s.state.Archives, v.Root, v.Tools})
 		s.mu.Unlock()
 		if e != nil {
 			fail(w, e)
@@ -83,14 +93,30 @@ func (s *Service) Routes(mux *http.ServeMux) {
 		send(w, json.RawMessage(b))
 	})
 	mux.HandleFunc("GET /api/downloads/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		// 常见的待转入查询无需等待其他投稿落库，交接期间以正式记录为准。
+		s.intake.mu.Lock()
+		e, pending := s.intake.q.Lookup(id)
+		active := s.intake.active[e.Key]
+		s.intake.mu.Unlock()
+		if pending && active.ID != id {
+			send(w, temporary(e))
+			return
+		}
 		s.mu.Lock()
-		defer s.mu.Unlock()
 		for _, t := range s.state.Tasks {
-			if t.ID == r.PathValue("id") {
-				send(w, t)
+			if t.ID == id {
+				b, err := json.Marshal(row{Task: t})
+				s.mu.Unlock()
+				if err != nil {
+					fail(w, err)
+					return
+				}
+				send(w, json.RawMessage(b))
 				return
 			}
 		}
+		s.mu.Unlock()
 		fail(w, invalid)
 	})
 	mux.HandleFunc("PUT /api/downloads/settings", func(w http.ResponseWriter, r *http.Request) {
@@ -120,30 +146,29 @@ func (s *Service) Routes(mux *http.ServeMux) {
 	})
 	for _, path := range []string{"/api/downloads", "/api/downloads/preview", "/api/downloads/quick"} {
 		mux.HandleFunc("POST "+path, func(w http.ResponseWriter, r *http.Request) {
-			var o Options
+			var o struct {
+				Options
+				CIDs []int64
+			}
 			if !input(r, &o) || !bvName.MatchString(o.BV) {
 				fail(w, invalid)
 				return
 			}
-			v, a, e := s.preview(r.Context(), o.BV)
-			if e != nil {
-				fail(w, e)
-				return
-			}
 			if path == "/api/downloads/preview" {
+				v, _, e := s.preview(r.Context(), o.BV)
+				if e != nil {
+					fail(w, e)
+					return
+				}
 				send(w, v)
 				return
 			}
-			result, e := s.enqueue(o, v, a, path == "/api/downloads/quick")
+			result, e := s.submit(o.Options, path == "/api/downloads/quick", o.CIDs, r.Header.Get("Idempotency-Key"))
 			if e != nil {
 				fail(w, e)
 				return
 			}
-			if path == "/api/downloads/quick" {
-				send(w, result)
-			} else {
-				send(w, map[string]string{"id": result.ID})
-			}
+			send(w, result)
 		})
 	}
 	mux.HandleFunc("POST /api/downloads/{id}/{action}", func(w http.ResponseWriter, r *http.Request) {
@@ -182,6 +207,10 @@ func (s *Service) Routes(mux *http.ServeMux) {
 		}
 		e = s.mutate(func() error {
 			for _, a := range found {
+				if s.pendingBV(a.BV) {
+					skipped = append(skipped, a.BV)
+					continue
+				}
 				if old, ok := s.state.Archives[a.BV]; ok && old.Dir != a.Dir {
 					if _, err := os.Stat(old.Dir); !os.IsNotExist(err) {
 						skipped = append(skipped, a.BV)

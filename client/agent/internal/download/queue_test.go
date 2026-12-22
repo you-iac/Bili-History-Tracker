@@ -67,17 +67,18 @@ func TestQueuePlayback(t *testing.T) {
 	call("PUT", "downloads/settings", string(b))
 	add := `{"BV":"BV17x411w7KC","Pages":[1],"Comments":true,"Danmaku":true,"Full":true}`
 	id := call("POST", "downloads", add)
-	if call("POST", "downloads", add) != id {
+	if !strings.Contains(call("POST", "downloads", add), `"existing":true`) {
 		t.Fatal("duplicate")
 	}
-	key := s.state.Tasks[0].ID
+	var receipt submission
+	if e := json.Unmarshal([]byte(id), &receipt); e != nil || !receipt.Volatile {
+		t.Fatal(id, e)
+	}
+	key := receipt.ID
 	call("POST", "downloads/"+key+"/pause", "{}")
-	s = open()
-	if s.state.Tasks[0].Status != "已暂停" {
+	if !strings.Contains(call("GET", "downloads/"+key, ""), "已暂停") {
 		t.Fatal("lost pause")
 	}
-	mux = http.NewServeMux()
-	s.Routes(mux)
 	call("POST", "downloads/"+key+"/resume", "{}")
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})

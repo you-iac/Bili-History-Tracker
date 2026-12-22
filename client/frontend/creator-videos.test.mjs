@@ -17,7 +17,7 @@ const flush=()=>new Promise(resolve=>setImmediate(resolve));
 const deferred=()=>{let resolve;const promise=new Promise(a=>{resolve=a;});return {promise,resolve};};
 function harness(t,count,handler,download){
   const originals={document:globalThis.document,window:globalThis.window,localStorage:globalThis.localStorage};
-  const elements=new Map(),calls=[],notices=[],followed=new Set(),downloaded=new Set(),items=Array.from({length:count},(_,i)=>({id:'BV-test-'+i,kind:'video',name:'视频 '+i}));
+  const elements=new Map(),calls=[],notices=[],followed=new Set(),downloaded=new Set(),stages={},items=Array.from({length:count},(_,i)=>({id:'BV-test-'+i,kind:'video',name:'视频 '+i}));
   const $=id=>{if(!elements.has(id))elements.set(id,new Element());return elements.get(id);};
   globalThis.document={getElementById:$,createElement:tag=>new Element(tag),createDocumentFragment:()=>new Element('fragment')};
   globalThis.window={addEventListener(){},dispatchEvent(){}};
@@ -36,12 +36,12 @@ function harness(t,count,handler,download){
     }
     assert.match(path,/^\/api\/creator-videos\//);
     const visible=path.includes('scope=discovered')?items.filter(item=>!followed.has(item.id)):items.filter(item=>followed.has(item.id)).map(item=>({id:item.id,summary:item}));
-    return {catalog:{items:visible.slice(0,30),page:1,total:visible.length,limit:30},downloaded:visible.filter(item=>downloaded.has(item.id)).map(item=>item.id),job:{state:'complete',count:items.length,total:items.length,message:'完成'},configured:true};
+    return {download_stages:stages,catalog:{items:visible.slice(0,30),page:1,total:visible.length,limit:30},downloaded:visible.filter(item=>downloaded.has(item.id)).map(item=>item.id),job:{state:'complete',count:items.length,total:items.length,message:'完成'},configured:true};
   };
   const ui=initCreatorVideos({api,notify:(...args)=>notices.push(args),onChanged:async()=>{},images:{show(){}},onAdd:()=>assert.fail('single follow used')});
   ui.setConnected(true);
   const open=async()=>{ui.show('123');await flush();await $('creator-videos-discovered').click();await flush();};
-  return {ui,$,calls,notices,items,followed,downloaded,open,batches:()=>calls.filter(c=>c.path==='/api/follows/batch').map(c=>JSON.parse(c.options.body).ids)};
+  return {ui,$,calls,notices,items,followed,downloaded,stages,open,batches:()=>calls.filter(c=>c.path==='/api/follows/batch').map(c=>JSON.parse(c.options.body).ids)};
 }
 
 test('UP 两个列表的已下载投稿直达本地回放，未下载的卡片仍可入队',async t=>{
@@ -175,4 +175,21 @@ test('离开并重新打开同一UP，旧应答不继续旧批次或污染新列
   pending.resolve({results:h.batches()[0].map(id=>({id,ok:false,error:'旧请求失败'}))});await task;
   assert.equal(h.batches().length,1);assert.equal(h.$('creator-videos-rows').querySelectorAll('.follow-error').length,0);
   assert.equal(h.$('creator-videos-follow-page').disabled,false);
+});
+
+test('UP 卡片显示受理和重试阶段，取消后可再次提交',async t=>{
+  const h=harness(t,1,null,()=>({id:'a',volatile:true,stage:'待转入'}));
+  const clock=t.mock.method(Date,'now',()=>10000);
+  await h.open();
+  const rows=h.$('creator-videos-rows'),link=()=>rows.querySelector('.card-queued');
+  await rows.querySelector('.card-download').click();
+  assert.equal(link().textContent,'待转入');
+  h.stages[h.items[0].id]={stage:'等待重试',message:'平台超时',volatile:true};
+  clock.mock.mockImplementation(()=>13000);await h.ui.tick();
+  assert.equal(link().textContent,'等待重试');
+  assert.equal(rows.querySelector('.card-download-error').textContent,'平台超时');
+  delete h.stages[h.items[0].id];
+  clock.mock.mockImplementation(()=>16000);await h.ui.tick();
+  assert.ok(link().hidden);
+  assert.equal(rows.querySelector('.card-download').hidden,false);
 });

@@ -215,6 +215,12 @@ func (s *Service) transfer(ctx context.Context, t *Task, i int, cmd *exec.Cmd) (
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 	start := time.Now()
+	defer func() {
+		elapsed := time.Since(start)
+		s.intake.mu.Lock()
+		s.intake.stats.LastTransferMs = elapsed.Milliseconds()
+		s.intake.mu.Unlock()
+	}()
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	for {

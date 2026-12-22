@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 )
 
 //go:embed background.schema.json
@@ -58,7 +59,16 @@ func defaultBackgroundConfig() BackgroundConfig {
 }
 
 // PrepareConfig 在启动其他配置读写者前初始化后台参数。失败由新投稿页面提示。
-func (s *Service) PrepareConfig() { s.reloadBackground() }
+func (s *Service) PrepareConfig() {
+	cfg, _, _ := s.reloadBackground()
+	// 在下载消费者和网页启动前启用共享节流，不等待首次后台唤醒。
+	s.mu.Lock()
+	source := s.uploadSource
+	s.mu.Unlock()
+	if source != nil {
+		source.SetUploadRequestInterval(time.Duration(cfg.Scheduler.MinRequestIntervalMS) * time.Millisecond)
+	}
+}
 
 func parseBackgroundConfig(data []byte) (BackgroundConfig, error) {
 	var cfg struct {

@@ -18,6 +18,13 @@ type DirectoryInfo struct {
 
 var stateFiles = []string{"config.json", "downloads.db", "library.json", "history.json", "scan.json", "cookie.protected", "config/client.json", "config/downloads.json"}
 
+// Directory 只返回当前活动目录。提交下载和保存进度时无需逐个统计状态文件。
+func (s *Store) Directory() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.directory
+}
+
 func (s *Store) DirectoryInfo() DirectoryInfo {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
