@@ -56,6 +56,18 @@ test('同 BV 折叠历史，只按当前状态筛选，保留活动队列顺序'
   assert.deepEqual(taskGroups(tasks,'done').map(g=>g.task.ID),['later']);
 });
 
+test('同秒建单后置顶不改变历史顺序，重启后仍只允许操作新任务',()=>{
+  const tasks=[
+    {ID:'new',BV:'b',Created:10,Sequence:2,Status:'已取消'},
+    {ID:'old',BV:'b',Created:10,Sequence:1,Status:'失败'},
+    {ID:'legacy',BV:'b',Created:10,Status:'完成'}
+  ];
+  const [group]=taskGroups(tasks);
+  assert.equal(group.task.ID,'new');
+  assert.deepEqual(group.previous.map(t=>t.ID),['old','legacy']);
+  assert.deepEqual(taskGroups(tasks,'done'),[]);
+});
+
 test('读到零条、筛选为空、请求失败和缺历史读数分开呈现',()=>{
   const it={Kind:'评论',Count:0,RootsDone:true,Scanned:0,Matched:0};
   assert.equal(itemResult(it,'完成').label,'平台未返回可见评论');

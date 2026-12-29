@@ -64,9 +64,23 @@ type Task struct {
 	Options
 	ID, Dir, Account, Status string
 	Created                  int64
+	Sequence                 int `json:",omitempty"`
 	Info                     Info
 	Items                    []Item
 }
+
+func (t Task) active() bool {
+	return t.Status == "等待中" || t.Status == "运行中" || t.Status == "已暂停"
+}
+
+// 同 BV 的接管顺序不受置顶和系统时间调整影响。仅旧记录没有序号，按原时间和位置比较。
+func (t Task) newerThan(other Task, index, otherIndex int) bool {
+	if t.Sequence != other.Sequence {
+		return t.Sequence > other.Sequence
+	}
+	return t.Created > other.Created || t.Created == other.Created && index > otherIndex
+}
+
 type Archive struct {
 	BV, Title, Dir string
 	Updated        int64
@@ -129,6 +143,10 @@ func New(dir, cookie func() string, api *bilibili.Client) (*Service, error) {
 	for i, t := range s.state.Tasks {
 		if t.Status == "运行中" {
 			s.state.Tasks[i].Status = "等待中"
+		}
+		// 旧库每个 BV 至多有一条活动任务。即使它被置顶，也应排在同秒的历史记录之后。
+		if t.Sequence == 0 && t.active() {
+			s.state.Tasks[i].Sequence = 1
 		}
 	}
 	if s.state.Archives == nil {
@@ -344,7 +362,7 @@ func (s *Service) control(id, action string) error {
 	if _, ok := s.intake.q.Lookup(id); ok && !s.accepted(id) {
 		return s.intake.q.Control(id, action)
 	}
-	return s.mutateLocked(func() error {
+	err := s.mutateLocked(func() error {
 		for i := range s.state.Tasks {
 			t := &s.state.Tasks[i]
 			if t.ID != id {
@@ -360,7 +378,7 @@ func (s *Service) control(id, action string) error {
 				s.state.Tasks[0] = copyTask
 				return nil
 			case "pause", "cancel":
-				if t.Status == "完成" {
+				if !t.active() || action == "pause" && t.Status == "已暂停" {
 					break
 				}
 				if action == "pause" {
@@ -368,21 +386,22 @@ func (s *Service) control(id, action string) error {
 				} else {
 					t.Status = "已取消"
 				}
-				if s.running == id {
-					s.cancel()
-				}
 				return nil
 			case "resume", "retry":
+				if action == "resume" && t.Status != "已暂停" ||
+					action == "retry" && t.Status != "已取消" && t.Status != "失败" && t.Status != "部分完成" {
+					break
+				}
 				if s.pendingBV(t.BV) {
 					return errors.New("已有同一投稿的待转入请求")
 				}
+				if a, ok := s.state.Archives[t.BV]; ok && a.Dir != t.Dir {
+					return errors.New("投稿目录已变更，请从本地视频库重新更新")
+				}
 				for j, other := range s.state.Tasks {
-					if other.BV == t.BV && j != i && (other.Created > t.Created || j > i && other.Created == t.Created || other.Status == "等待中" || other.Status == "运行中" || other.Status == "已暂停") {
+					if other.BV == t.BV && j != i && (other.active() || other.newerThan(*t, j, i)) {
 						return errors.New("已有同稿件的新任务，请从本地视频库重新更新")
 					}
-				}
-				if t.Status == "完成" || t.Status == "运行中" {
-					break
 				}
 				t.Status = "等待中"
 				return nil
@@ -391,6 +410,11 @@ func (s *Service) control(id, action string) error {
 		}
 		return errors.New("任务状态不允许此操作")
 	})
+	// 落库失败可以回滚状态，但无法撤回已发送的取消信号。持锁直至通知原执行线程。
+	if err == nil && s.running == id && (action == "pause" || action == "cancel") {
+		s.cancel()
+	}
+	return err
 }
 
 func (s *Service) commentCursor(id string) string {

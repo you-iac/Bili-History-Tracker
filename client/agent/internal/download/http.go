@@ -209,8 +209,15 @@ func (s *Service) Routes(mux *http.ServeMux) {
 			found = append(found, a)
 		}
 		e = s.mutate(func() error {
+			// 扫描过程中可能已接管任务。提交索引前核对最新状态，包含已取消但尚未退出的执行线程。
+			busy := make(map[string]bool)
+			for _, t := range s.state.Tasks {
+				if t.active() || t.ID == s.running {
+					busy[t.BV] = true
+				}
+			}
 			for _, a := range found {
-				if s.pendingBV(a.BV) {
+				if busy[a.BV] || s.pendingBV(a.BV) {
 					skipped = append(skipped, a.BV)
 					continue
 				}

@@ -48,6 +48,155 @@ func intakeRequest(t *testing.T, m *http.ServeMux, method, path, body string, wa
 
 const quickBody = `{"BV":"BV17x411w7KC"}`
 
+func TestFormalControlSameSecondPriority(t *testing.T) {
+	dir := configDir(t)
+	s, mux := intakeService(t, dir, fakeAPI{})
+	cfg := defaults()
+	cfg.Root = dir
+	if err := s.writeSettings(cfg); err != nil {
+		t.Fatal(err)
+	}
+	accept := func(priority bool) string {
+		t.Helper()
+		var msg submission
+		if err := json.Unmarshal([]byte(intakeRequest(t, mux, "POST", "/quick", quickBody, 200)), &msg); err != nil {
+			t.Fatal(err)
+		}
+		if priority {
+			intakeRequest(t, mux, "POST", "/"+msg.ID+"/top", "{}", 200)
+		}
+		d, err := s.intake.q.Receive(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.Created = time.Unix(100, 0)
+		if err := s.transferRequest(d); err != nil {
+			t.Fatal(err)
+		}
+		return msg.ID
+	}
+	first := accept(false)
+	intakeRequest(t, mux, "POST", "/"+first+"/cancel", "{}", 200)
+	latest := accept(true)
+	if len(s.state.Tasks) != 2 || s.state.Tasks[0].ID != latest || s.state.Tasks[0].Created != s.state.Tasks[1].Created {
+		t.Fatal("未构造出同秒置顶")
+	}
+	intakeRequest(t, mux, "POST", "/"+latest+"/pause", "{}", 200)
+	_, mux = intakeService(t, dir, fakeAPI{})
+	intakeRequest(t, mux, "POST", "/"+latest+"/resume", "{}", 200)
+	intakeRequest(t, mux, "POST", "/"+latest+"/cancel", "{}", 200)
+	intakeRequest(t, mux, "POST", "/"+first+"/retry", "{}", 400)
+	intakeRequest(t, mux, "POST", "/"+latest+"/retry", "{}", 200)
+}
+
+func TestFormalControlSaveFailureKeepsWorker(t *testing.T) {
+	for _, action := range []string{"pause", "cancel"} {
+		t.Run(action, func(t *testing.T) {
+			dir := configDir(t)
+			s, mux := intakeService(t, dir, fakeAPI{})
+			s.state.Tasks = []Task{{ID: "run", Status: "运行中", Options: Options{BV: testBV}}}
+			if err := s.save(); err != nil {
+				t.Fatal(err)
+			}
+			worker, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			s.running, s.cancel = "run", cancel
+			s.dir = func() string { return filepath.Join(dir, "config.json") }
+			intakeRequest(t, mux, "POST", "/run/"+action, "{}", 400)
+			if worker.Err() != nil || s.state.Tasks[0].Status != "运行中" {
+				t.Fatal("回滚控制操作却中断了工作线程", worker.Err(), s.state.Tasks[0].Status)
+			}
+			s.dir = func() string { return dir }
+			intakeRequest(t, mux, "POST", "/run/"+action, "{}", 200)
+			if worker.Err() == nil {
+				t.Fatal("已保存控制操作但工作线程未停止")
+			}
+			reopened, _ := intakeService(t, dir, fakeAPI{})
+			if want := map[string]string{"pause": "已暂停", "cancel": "已取消"}[action]; reopened.state.Tasks[0].Status != want {
+				t.Fatal(reopened.state.Tasks[0].Status)
+			}
+		})
+	}
+}
+
+func TestLegacyPausedTaskKeepsPriorityOnRestart(t *testing.T) {
+	dir := configDir(t)
+	s, _ := intakeService(t, dir, fakeAPI{})
+	s.state.Tasks = []Task{
+		{ID: "latest", Status: "已暂停", Options: Options{BV: testBV}, Created: 5},
+		{ID: "old", Status: "部分完成", Options: Options{BV: testBV}, Created: 5},
+	}
+	if err := s.save(); err != nil {
+		t.Fatal(err)
+	}
+	_, mux := intakeService(t, dir, fakeAPI{})
+	intakeRequest(t, mux, "POST", "/latest/resume", "{}", 200)
+	intakeRequest(t, mux, "POST", "/latest/cancel", "{}", 200)
+	_, mux = intakeService(t, dir, fakeAPI{})
+	intakeRequest(t, mux, "POST", "/old/retry", "{}", 400)
+	intakeRequest(t, mux, "POST", "/latest/retry", "{}", 200)
+}
+
+func TestFormalControlRejectsStaleActions(t *testing.T) {
+	dir := configDir(t)
+	s, mux := intakeService(t, dir, fakeAPI{})
+	s.state.Tasks = []Task{
+		{ID: "old", Status: "已取消", Options: Options{BV: testBV}, Created: 1},
+		{ID: "new", Status: "等待中", Options: Options{BV: testBV}, Created: 2},
+	}
+	if err := s.save(); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/old/pause", "/old/resume", "/new/retry", "/new/resume"} {
+		intakeRequest(t, mux, "POST", path, "{}", 400)
+	}
+	if s.state.Tasks[0].Status != "已取消" || s.state.Tasks[1].Status != "等待中" {
+		t.Fatal(s.state.Tasks)
+	}
+}
+
+func TestFormalTaskPreventsArchiveRebinding(t *testing.T) {
+	dir := configDir(t)
+	s, mux := intakeService(t, dir, fakeAPI{})
+	cfg := defaults()
+	cfg.Root = t.TempDir()
+	if err := s.writeSettings(cfg); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(cfg.Root, testBV)
+	if err := os.Mkdir(target, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := publish(target, "manifest.json", Manifest{Version: 1, BV: testBV, Aid: 1, Parts: map[string]Part{}, Updated: map[string]int64{}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := publish(target, "metadata.json", Info{Bvid: testBV, Aid: 1}); err != nil {
+		t.Fatal(err)
+	}
+	s.state.Tasks = []Task{{ID: "old", Dir: filepath.Join(dir, testBV), Status: "已暂停", Options: Options{BV: testBV}}}
+	if err := s.save(); err != nil {
+		t.Fatal(err)
+	}
+	scan := func() {
+		t.Helper()
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest("POST", "/api/archives/scan", nil))
+		if w.Code != 200 {
+			t.Fatal(w.Body.String())
+		}
+	}
+	scan()
+	if _, ok := s.state.Archives[testBV]; ok {
+		t.Error("暂停中的投稿被其他目录抢先登记")
+	}
+	intakeRequest(t, mux, "POST", "/old/cancel", "{}", 200)
+	scan()
+	if s.state.Archives[testBV].Dir != target {
+		t.Fatal("取消任务后未恢复扫描")
+	}
+	intakeRequest(t, mux, "POST", "/old/retry", "{}", 400)
+}
+
 func TestSubmitWithoutNetwork(t *testing.T) {
 	dir := configDir(t)
 	var calls atomic.Int32

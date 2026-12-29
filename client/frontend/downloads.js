@@ -184,7 +184,7 @@ export function taskGroups(tasks,scope=''){
   const active=[],history=[];
   for(const entries of groups.values()){
     const current=t=>t.Volatile?2:Number(scopes.active.includes(t.Status)||t.Status==='已暂停');
-    entries.sort((a,b)=>current(b.task)-current(a.task)||b.task.Created-a.task.Created||b.index-a.index);
+    entries.sort((a,b)=>current(b.task)-current(a.task)||(b.task.Sequence||0)-(a.task.Sequence||0)||b.task.Created-a.task.Created||b.index-a.index);
     const [{task,index},...previous]=entries;
     if(scope&&!scopes[scope]?.includes(task.Status))continue;
     const group={task,index,previous:previous.map(e=>e.task)};

@@ -104,15 +104,20 @@ func (s *Service) accept(d delivery, v Info, account string) error {
 	if a, ok := s.state.Archives[d.Key]; ok && a.Dir != i.dir {
 		return errors.New("投稿目录已变更，请取消后重新提交")
 	}
+	sequence := 1
 	for _, t := range s.state.Tasks {
-		if t.ID == d.ID && t.BV == d.Key {
+		if t.BV != d.Key {
+			continue
+		}
+		if t.ID == d.ID {
 			return s.confirm(d)
 		}
-		if t.BV == d.Key && (t.Status == "等待中" || t.Status == "运行中" || t.Status == "已暂停") {
+		if t.active() {
 			return conflict
 		}
+		sequence = max(sequence, t.Sequence+1)
 	}
-	t := Task{ID: d.ID, Created: d.Created.Unix(), Options: i.expand(v), Info: v, Dir: i.dir, Account: account, Status: "等待中"}
+	t := Task{ID: d.ID, Created: d.Created.Unix(), Sequence: sequence, Options: i.expand(v), Info: v, Dir: i.dir, Account: account, Status: "等待中"}
 	if err := buildItems(&t); err != nil {
 		return err
 	}
