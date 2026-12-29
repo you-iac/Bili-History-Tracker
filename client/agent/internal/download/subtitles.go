@@ -195,6 +195,9 @@ func (s *Service) saveTrack(ctx context.Context, dir, cid string, tr SubtitleTra
 	// 与并行视频、弹幕的清单发布串行，网络请求不占用文件锁。
 	s.files.Lock()
 	defer s.files.Unlock()
+	if err = guard(); err != nil {
+		return err
+	}
 	m, err := manifest(dir)
 	if err != nil || m.name(cid) == "" {
 		return invalid
@@ -213,9 +216,6 @@ func (s *Service) saveTrack(ctx context.Context, dir, cid string, tr SubtitleTra
 			break
 		}
 	}
-	if err = writeTrack(ctx, dir, m.name(cid), cid, tr, old, rows, raw); err != nil {
-		return errors.New("保存字幕失败，请检查同名文件、磁盘和目录权限")
-	}
 	tr.HasSRT = tr.SRT || old.SRT || old.HasSRT
 	tr.HasRaw = tr.Raw || old.Raw || old.HasRaw
 	if idx == len(list) {
@@ -224,8 +224,14 @@ func (s *Service) saveTrack(ctx context.Context, dir, cid string, tr SubtitleTra
 		list[idx] = tr
 	}
 	m.Subtitles[cid] = list
-	if publish(dir, "manifest.json", m) != nil {
-		return errors.New("字幕清单保存失败")
+	if err = writeTrack(ctx, dir, cid, m, tr, old, rows, raw, guard); err != nil {
+		if errors.Is(err, errSubtitleRestore) {
+			return err
+		}
+		if changed := guard(); changed != nil {
+			return changed
+		}
+		return errors.New("保存字幕失败，请检查同名文件、磁盘和目录权限")
 	}
 	return nil
 }

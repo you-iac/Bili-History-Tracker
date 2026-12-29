@@ -231,6 +231,33 @@ func digest(path string) (string, int64, error) {
 	return fmt.Sprintf("%x", h.Sum(nil)), n, e
 }
 
+// Windows 的 Lstat 可能直到 SameFile 才按路径查询文件 ID，届时路径可能已换成
+// 另一个同大小、同时间的文件。提前通过打开的句柄固定原文件身份。
+func fileSnapshot(path string) (os.FileInfo, error) {
+	st, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !st.Mode().IsRegular() {
+		return nil, os.ErrExist
+	}
+	if runtime.GOOS != "windows" {
+		return st, nil
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return f.Stat()
+}
+
+func unchangedFile(path string, previous os.FileInfo) bool {
+	current, err := os.Lstat(path)
+	return err == nil && current.Mode().IsRegular() && os.SameFile(previous, current) &&
+		current.Size() == previous.Size() && current.ModTime().Equal(previous.ModTime())
+}
+
 // publishFile 只替换下载前就由清单登记且未变动的文件。新文件用硬链接独占目标名，
 // 不支持硬链接的卷用独占创建占位文件再同卷替换。调用方负责清理临时文件。
 func publishFile(temp, target string, previous os.FileInfo) error {
@@ -255,9 +282,7 @@ func publishFile(temp, target string, previous os.FileInfo) error {
 			return err
 		}
 	}
-	current, err := os.Lstat(target)
-	if err != nil || !os.SameFile(previous, current) || current.Size() != previous.Size() ||
-		!current.ModTime().Equal(previous.ModTime()) {
+	if !unchangedFile(target, previous) {
 		return os.ErrExist
 	}
 	return os.Rename(temp, target)
@@ -308,8 +333,8 @@ func (s *Service) media(ctx context.Context, t *Task, i int, p Part, m *Manifest
 			return nil
 		}
 	}
-	previous, statErr := os.Lstat(target)
-	if statErr != nil && !os.IsNotExist(statErr) || statErr == nil && (old.File != name || !previous.Mode().IsRegular()) {
+	previous, statErr := fileSnapshot(target)
+	if statErr != nil && !os.IsNotExist(statErr) || statErr == nil && old.File != name {
 		return errors.New("同名媒体冲突，已保留原文件")
 	}
 	it.Stage = "检查工具"

@@ -108,6 +108,141 @@ func TestSubtitlePlaybackAndViews(t *testing.T) {
 	}
 }
 
+func TestSubtitleFailurePreservesPlayback(t *testing.T) {
+	for _, failure := range []string{"conflict", "database", "session"} {
+		t.Run(failure, func(t *testing.T) {
+			s, task := subtitleTask(t, listing, SubtitleOptions{Human: true, Languages: "zh", Raw: true}, false)
+			m, err := manifest(task.Dir)
+			if err != nil || len(m.Subtitles["123"]) != 1 {
+				t.Fatal(err, task.Items)
+			}
+			old := m.Subtitles["123"][0]
+			path := sidecar(task.Dir, m.name("123"), old.Key)
+			const original = `{"body":[{"from":0,"to":3,"content":"旧字幕"}]}`
+			if err := os.WriteFile(path+".json", []byte(original), 0600); err != nil {
+				t.Fatal(err)
+			}
+			tr := old
+			tr.SRT, tr.Database = true, failure == "database"
+			db := filepath.Join(task.Dir, "content.db")
+			switch failure {
+			case "conflict":
+				err = os.WriteFile(path+".srt", []byte("外部字幕"), 0600)
+			case "database":
+				err = os.Mkdir(db, 0700)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			const url = "https://aisubtitle.hdslb.com/zh"
+			guard := func() error {
+				if failure == "session" {
+					// 模拟读取网络结果后，等待清单锁期间登录状态发生变化。
+					if !s.files.TryLock() {
+						return invalid
+					}
+					s.files.Unlock()
+				}
+				return nil
+			}
+			if err := s.saveTrack(t.Context(), task.Dir, "123", tr, url, guard); err == nil {
+				t.Fatal("故障情况下仍然发布了字幕")
+			}
+			m, err = manifest(task.Dir)
+			if err != nil || !slices.Equal(m.Subtitles["123"], []SubtitleTrack{old}) {
+				t.Fatal("失败改动了原清单", err, m.Subtitles)
+			}
+			if rows, err := readSubtitles(task.Dir, m, "123", old.Key); err != nil || len(rows) != 1 || rows[0].Content != "旧字幕" {
+				t.Errorf("原字幕回放被改写: %v %v", rows, err)
+			}
+			data, err := os.ReadFile(path + ".srt")
+			if failure == "conflict" {
+				if err != nil || string(data) != "外部字幕" {
+					t.Fatal("外部字幕被改写", err)
+				}
+				if err = os.Remove(path + ".srt"); err != nil {
+					t.Fatal(err)
+				}
+			} else if !os.IsNotExist(err) {
+				t.Errorf("失败遗留未登记的 SRT: %v", err)
+			}
+			if failure == "database" {
+				if err = os.Remove(db); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := s.saveTrack(t.Context(), task.Dir, "123", tr, url, func() error { return nil }); err != nil {
+				t.Fatal(err)
+			}
+			m, err = manifest(task.Dir)
+			if err != nil || len(m.Subtitles["123"]) != 1 || !m.Subtitles["123"][0].HasSRT {
+				t.Fatal("重试未登记外挂", err, m.Subtitles)
+			}
+			if rows, err := readSubtitles(task.Dir, m, "123", old.Key); err != nil || len(rows) != 2 || rows[0].Content != "第一句" {
+				t.Fatal("重试后新字幕不可读", err, rows)
+			}
+			if files, _ := filepath.Glob(filepath.Join(task.Dir, ".subtitle-*")); len(files) != 0 {
+				t.Fatal("字幕临时文件未清理", files)
+			}
+		})
+	}
+}
+
+func TestSubtitleRollbackAfterPublish(t *testing.T) {
+	for _, conflict := range []string{"srt", "manifest"} {
+		t.Run(conflict, func(t *testing.T) {
+			_, task := subtitleTask(t, listing, SubtitleOptions{Human: true, Languages: "zh", Raw: true, Database: true}, false)
+			m, err := manifest(task.Dir)
+			if err != nil || len(m.Subtitles["123"]) != 1 {
+				t.Fatal(err, task.Items)
+			}
+			old := m.Subtitles["123"][0]
+			tr := old
+			tr.SRT, tr.HasSRT = true, true
+			m.Subtitles["123"][0] = tr
+			path := sidecar(task.Dir, m.name("123"), tr.Key)
+			raw := []byte(`{"body":[{"from":0,"to":2,"content":"不应发布"}]}`)
+			rows, err := decodeCues(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// 文件和数据库均准备好后才制造冲突，确保至少需要撤回第一个输出。
+			guard := func() error {
+				if conflict == "srt" {
+					return os.WriteFile(path+".srt", []byte("外部文件"), 0600)
+				}
+				x, err := manifest(task.Dir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				x.Updated["评论"] = 1234
+				return publish(task.Dir, "manifest.json", x)
+			}
+			if err = writeTrack(t.Context(), task.Dir, "123", m, tr, old, rows, raw, guard); !os.IsExist(err) {
+				t.Fatalf("未报告目标冲突: %v", err)
+			}
+			current, err := manifest(task.Dir)
+			if err != nil || !slices.Equal(current.Subtitles["123"], []SubtitleTrack{old}) {
+				t.Fatal("轨道变动", err, current.Subtitles)
+			}
+			if b, err := os.ReadFile(path + ".json"); err != nil || !strings.Contains(string(b), "第一句") {
+				t.Fatal("未恢复 JSON", err, string(b))
+			}
+			if rows, err := readTimeline(task.Dir, "123", tr.Key); err != nil || len(rows) != 2 || rows[0].Content != "第一句" {
+				t.Fatal("数据库未回滚", err, rows)
+			}
+			b, err := os.ReadFile(path + ".srt")
+			if conflict == "srt" {
+				if err != nil || string(b) != "外部文件" {
+					t.Fatal("错误清理外部文件", err, string(b))
+				}
+			} else if !os.IsNotExist(err) || current.Updated["评论"] != 1234 {
+				t.Fatal("未正确撤回 SRT 或覆盖了新清单", err, current.Updated)
+			}
+		})
+	}
+}
+
 func TestSubtitleResults(t *testing.T) {
 	for _, tc := range []struct{ list, status, outcome string }{
 		{`{"subtitle":{"subtitles":[]}}`, "完成", "empty"},

@@ -114,6 +114,40 @@ func TestMediaPreservesLateTarget(t *testing.T) {
 	}
 }
 
+func TestMediaPreservesReplacedFileWithSameMetadata(t *testing.T) {
+	s, task, m, tools := mediaFixture(t, "late-target")
+	old := Part{CID: 12, File: "video.mp4", Duration: 12, Requested: 360, Height: 360}
+	target := filepath.Join(task.Dir, old.File)
+	if err := os.WriteFile(target, []byte("original"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	m.Parts["12"] = old
+	guard := func() error {
+		if task.Items[0].Stage != stageVerify {
+			return nil
+		}
+		info, err := os.Stat(target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tmp := filepath.Join(task.Dir, "other.mp4")
+		if err = os.WriteFile(tmp, []byte("external"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err = os.Chtimes(tmp, info.ModTime(), info.ModTime()); err != nil {
+			t.Fatal(err)
+		}
+		if err = os.Rename(tmp, target); err != nil {
+			t.Fatal(err)
+		}
+		return nil
+	}
+	err := s.media(t.Context(), task, 0, task.Info.Pages[0], m, "SESSDATA=test", tools, guard)
+	if b, readErr := os.ReadFile(target); err == nil || readErr != nil || string(b) != "external" || m.Parts["12"] != old {
+		t.Fatalf("覆盖了长度与修改时间相同的其他文件: %v %v %q", err, readErr, b)
+	}
+}
+
 func TestMediaUpgradeChecksOwnedTarget(t *testing.T) {
 	for _, changed := range []bool{true, false} {
 		t.Run(fmt.Sprint(changed), func(t *testing.T) {
