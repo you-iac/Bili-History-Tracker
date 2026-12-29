@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -229,6 +230,39 @@ func digest(path string) (string, int64, error) {
 	n, e := io.Copy(h, f)
 	return fmt.Sprintf("%x", h.Sum(nil)), n, e
 }
+
+// publishFile 只替换下载前就由清单登记且未变动的文件。新文件用硬链接独占目标名，
+// 不支持硬链接的卷用独占创建占位文件再同卷替换。调用方负责清理临时文件。
+func publishFile(temp, target string, previous os.FileInfo) error {
+	if previous == nil {
+		if err := os.Link(temp, target); err == nil || errors.Is(err, os.ErrExist) {
+			return err
+		}
+		f, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		if err != nil {
+			return err
+		}
+		previous, err = f.Stat()
+		if closeErr := f.Close(); err == nil {
+			err = closeErr
+		}
+		defer func() {
+			if st, e := os.Lstat(target); e == nil && previous != nil && os.SameFile(st, previous) && st.Size() == 0 {
+				_ = os.Remove(target)
+			}
+		}()
+		if err != nil {
+			return err
+		}
+	}
+	current, err := os.Lstat(target)
+	if err != nil || !os.SameFile(previous, current) || current.Size() != previous.Size() ||
+		!current.ModTime().Equal(previous.ModTime()) {
+		return os.ErrExist
+	}
+	return os.Rename(temp, target)
+}
+
 func program(dir, name string) (string, error) {
 	if runtime.GOOS == "windows" {
 		name += ".exe"
@@ -246,7 +280,7 @@ func (s *Service) media(ctx context.Context, t *Task, i int, p Part, m *Manifest
 	cid := number(p.CID)
 	old := m.Parts[cid]
 	it := &t.Items[i]
-	if old.File != "" && old.Duration == p.Duration && max(old.Height, old.Requested) >= t.Height {
+	if old.Duration == p.Duration && max(old.Height, old.Requested) >= t.Height && availableMedia(t.Dir, old) {
 		h, n, e := digest(filepath.Join(t.Dir, old.File))
 		if e == nil && n == old.Size && h == old.Hash {
 			it.Status = "已复用"
@@ -265,15 +299,17 @@ func (s *Service) media(ctx context.Context, t *Task, i int, p Part, m *Manifest
 		Task string
 		Part Part
 	}
-	if raw, err := os.ReadFile(filepath.Join(t.Dir, marker)); err == nil && json.Unmarshal(raw, &pending) == nil && pending.Task == t.ID && pending.Part.File == name && pending.Part.CID == p.CID {
-		if h, n, err := digest(target); err == nil && h == pending.Part.Hash && n == pending.Part.Size {
+	if raw, err := os.ReadFile(filepath.Join(t.Dir, marker)); err == nil && json.Unmarshal(raw, &pending) == nil &&
+		pending.Task == t.ID && pending.Part.File == name && pending.Part.CID == p.CID && availableMedia(t.Dir, pending.Part) {
+		if h, n, err := digest(target); err == nil && h == pending.Part.Hash && n > 0 && n == pending.Part.Size {
 			m.Parts[cid] = pending.Part
 			it.Status = "已复用"
 			it.Bytes = n
 			return nil
 		}
 	}
-	if _, e := os.Lstat(target); e == nil && old.File != name {
+	previous, statErr := os.Lstat(target)
+	if statErr != nil && !os.IsNotExist(statErr) || statErr == nil && (old.File != name || !previous.Mode().IsRegular()) {
 		return errors.New("同名媒体冲突，已保留原文件")
 	}
 	it.Stage = "检查工具"
@@ -315,6 +351,9 @@ func (s *Service) media(ctx context.Context, t *Task, i int, p Part, m *Manifest
 	if e = s.mediaStage(t, i, stageVerify); e != nil {
 		return e
 	}
+	if st, err := os.Lstat(dest); err != nil || !st.Mode().IsRegular() || st.Size() <= 0 {
+		return it.recordIssue(toolFailure{"INVALID_MEDIA", "下载结果不是有效的非空媒体文件", false}, 0)
+	}
 	b, e := probeCommand(ctx, probe, dest).Output()
 	var data struct {
 		Streams []struct {
@@ -345,12 +384,16 @@ func (s *Service) media(ctx context.Context, t *Task, i int, p Part, m *Manifest
 		}
 	}
 	dur, e := strconv.ParseFloat(data.Format.Duration, 64)
-	if e != nil || !audio || p.Height == 0 || !strings.Contains(data.Format.Format_name, "mp4") || math.Abs(dur-float64(p.Duration)) > 3 {
+	if e != nil || !audio || p.Height <= 0 || !slices.Contains(strings.Split(data.Format.Format_name, ","), "mp4") ||
+		dur <= 0 || math.IsNaN(dur) || math.Abs(dur-float64(p.Duration)) > 3 {
 		return it.recordIssue(toolFailure{"INVALID_MEDIA", "媒体缺少音视频轨道、格式不符或时长偏差超过 3 秒", false}, 0)
 	}
 	p.Hash, p.Size, e = digest(dest)
 	if e != nil {
 		return e
+	}
+	if p.Size == 0 {
+		return it.recordIssue(toolFailure{"INVALID_MEDIA", "媒体文件为空", false}, 0)
 	}
 	if e = guard(); e != nil {
 		return e
@@ -366,7 +409,11 @@ func (s *Service) media(ctx context.Context, t *Task, i int, p Part, m *Manifest
 	if e = publish(t.Dir, marker, pending); e != nil {
 		return e
 	}
-	if e = os.Rename(dest, target); e != nil {
+	if e = publishFile(dest, target, previous); e != nil {
+		_ = os.Remove(filepath.Join(t.Dir, marker))
+		if errors.Is(e, os.ErrExist) {
+			return it.recordIssue(toolFailure{"PUBLISH", "下载期间目标文件发生变化，已保留本地文件", false}, -1)
+		}
 		return it.recordIssue(toolFailure{"PUBLISH", "无法移动成品，请检查同名文件是否被占用或目录是否可写", false}, -1)
 	}
 	it.Bytes = p.Size

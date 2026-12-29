@@ -28,6 +28,10 @@ func TestMain(m *testing.M) {
 
 func fakeTool(name, mode string) int {
 	if name == "ffprobe" {
+		if mode == "invalid-duration" {
+			fmt.Println(`{"streams":[{"codec_type":"video","height":1080},{"codec_type":"audio"}],"format":{"duration":"NaN","format_name":"mp4"}}`)
+			return 0
+		}
 		fmt.Println(`{"streams":[{"codec_type":"video","height":1080},{"codec_type":"audio"}],"format":{"duration":"12","format_name":"mp4"}}`)
 		return 0
 	}
@@ -39,6 +43,15 @@ func fakeTool(name, mode string) int {
 	fmt.Println("[download] Destination: video.f30080.mp4")
 	fmt.Println("[download] Destination: video.f30280.m4a")
 	switch mode {
+	case "empty-output", "invalid-duration", "late-target":
+		payload := []byte("new media")
+		if mode == "empty-output" {
+			payload = nil
+		}
+		if err := os.WriteFile(os.Args[slices.Index(os.Args, "-o")+1], payload, 0600); err != nil {
+			return 8
+		}
+		return 0
 	case "retry":
 		if len(b) > 0 {
 			fmt.Println("[Merger] Merging formats into video.mp4")
@@ -60,6 +73,77 @@ func fakeTool(name, mode string) int {
 		fmt.Fprintln(os.Stderr, "ERROR: unable to download video data: HTTP Error 403: Forbidden https://example.invalid/file?sign=private-token Cookie: SESSDATA=private-cookie")
 	}
 	return 1
+}
+
+func TestMediaPreservesFilesOnInvalidOutput(t *testing.T) {
+	for _, mode := range []string{"invalid-duration", "empty-output"} {
+		t.Run(mode, func(t *testing.T) {
+			s, task, m, tools := mediaFixture(t, mode)
+			old := Part{CID: 12, File: "video.mp4", Duration: 12, Requested: 360, Height: 360}
+			path := filepath.Join(task.Dir, old.File)
+			if err := os.WriteFile(path, []byte("original"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			m.Parts["12"] = old
+			err := runFixture(t.Context(), s, task, m, tools)
+			b, readErr := os.ReadFile(path)
+			if err == nil || readErr != nil || string(b) != "original" || m.Parts["12"] != old {
+				t.Fatalf("校验失败时旧媒体被改写: %v %v %q", err, readErr, b)
+			}
+			if issues := task.Items[0].Diagnostics; len(issues) != 1 || issues[0].Code != "INVALID_MEDIA" {
+				t.Fatal(issues)
+			}
+		})
+	}
+}
+
+func TestMediaPreservesLateTarget(t *testing.T) {
+	s, task, m, tools := mediaFixture(t, "late-target")
+	m.Targets = map[string]string{"12": "video.mp4"}
+	path := filepath.Join(task.Dir, "video.mp4")
+	guard := func() error {
+		if task.Items[0].Stage == stageVerify {
+			return os.WriteFile(path, []byte("user file"), 0600)
+		}
+		return nil
+	}
+	err := s.media(t.Context(), task, 0, task.Info.Pages[0], m, "SESSDATA=test", tools, guard)
+	b, readErr := os.ReadFile(path)
+	if err == nil || readErr != nil || string(b) != "user file" || m.Parts["12"].File != "" {
+		t.Fatalf("发布覆盖了下载期间出现的文件: %v %v %q", err, readErr, b)
+	}
+}
+
+func TestMediaUpgradeChecksOwnedTarget(t *testing.T) {
+	for _, changed := range []bool{true, false} {
+		t.Run(fmt.Sprint(changed), func(t *testing.T) {
+			s, task, m, tools := mediaFixture(t, "late-target")
+			old := Part{CID: 12, File: "video.mp4", Duration: 12, Requested: 360, Height: 360}
+			path := filepath.Join(task.Dir, old.File)
+			if err := os.WriteFile(path, []byte("original"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			m.Parts["12"] = old
+			guard := func() error {
+				if changed && task.Items[0].Stage == stageVerify {
+					return os.WriteFile(path, []byte("user replacement"), 0600)
+				}
+				return nil
+			}
+			err := s.media(t.Context(), task, 0, task.Info.Pages[0], m, "SESSDATA=test", tools, guard)
+			b, readErr := os.ReadFile(path)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			if changed {
+				if err == nil || string(b) != "user replacement" || m.Parts["12"] != old {
+					t.Fatal("同名文件在下载期间已变化", err, string(b))
+				}
+			} else if err != nil || string(b) != "new media" || m.Parts["12"].Height != 1080 {
+				t.Fatal("已登记文件升级失败", err, string(b))
+			}
+		})
+	}
 }
 
 func mediaFixture(t *testing.T, mode string) (*Service, *Task, *Manifest, string) {

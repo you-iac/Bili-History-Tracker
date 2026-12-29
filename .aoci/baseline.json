@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-30T13:12:20Z",
-  "updated_at": "2026-12-29T16:00:17Z",
+  "updated_at": "2026-12-29T16:15:19Z",
   "files": {
     ".gitattributes": {
       "role": "index",
@@ -323,9 +323,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "43ff917d5f108907464c0dbf3831e9a6269bd67c57ac825ef4bcca8a7a56de3b",
-      "size": 141736,
-      "normalized_sha256": "43ff917d5f108907464c0dbf3831e9a6269bd67c57ac825ef4bcca8a7a56de3b"
+      "sha256": "dacc81e0c1f1e366b75b2b6f98839dfbd7480028b3cc09d8c27e3de4ef387a9f",
+      "size": 141860,
+      "normalized_sha256": "dacc81e0c1f1e366b75b2b6f98839dfbd7480028b3cc09d8c27e3de4ef387a9f"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -4921,18 +4921,18 @@
     },
     "client/agent/internal/download/media.go": {
       "role": "index",
-      "sha256": "43517d1560ef04d37a872cc88bbb2032e30dd359bc7e62f63c585fa5bc893841",
-      "size": 10558,
-      "normalized_sha256": "43517d1560ef04d37a872cc88bbb2032e30dd359bc7e62f63c585fa5bc893841",
-      "format_sha256": "43517d1560ef04d37a872cc88bbb2032e30dd359bc7e62f63c585fa5bc893841",
+      "sha256": "f318b8d61b0af9257b23a3881b4cbd0838bb97fdca9a32047eece414163168d0",
+      "size": 12356,
+      "normalized_sha256": "f318b8d61b0af9257b23a3881b4cbd0838bb97fdca9a32047eece414163168d0",
+      "format_sha256": "f318b8d61b0af9257b23a3881b4cbd0838bb97fdca9a32047eece414163168d0",
       "format_kind": "gofmt"
     },
     "client/agent/internal/download/media_test.go": {
       "role": "observe",
-      "sha256": "f22d08de4c53b5bb7f13f483cb7691f94a90987b5eae2b4b9c83f4e8123b8222",
-      "size": 9741,
-      "normalized_sha256": "f22d08de4c53b5bb7f13f483cb7691f94a90987b5eae2b4b9c83f4e8123b8222",
-      "format_sha256": "f22d08de4c53b5bb7f13f483cb7691f94a90987b5eae2b4b9c83f4e8123b8222",
+      "sha256": "097f1653e4d8e72491854bf29db2b3ea8f3f6b3292311101b7f662850a6f9687",
+      "size": 12829,
+      "normalized_sha256": "097f1653e4d8e72491854bf29db2b3ea8f3f6b3292311101b7f662850a6f9687",
+      "format_sha256": "097f1653e4d8e72491854bf29db2b3ea8f3f6b3292311101b7f662850a6f9687",
       "format_kind": "gofmt"
     },
     "client/agent/internal/download/media_unix_test.go": {
@@ -6487,9 +6487,9 @@
     },
     "docs/client-local-download.md": {
       "role": "index",
-      "sha256": "c3765795ef62e3774b2e095ea2b5e9921a531e5a9def833d8b1410634ce031cb",
-      "size": 32584,
-      "normalized_sha256": "c3765795ef62e3774b2e095ea2b5e9921a531e5a9def833d8b1410634ce031cb"
+      "sha256": "bdcd0e7a3bff781958959802bdc1e3d7da4225e48c00ae99bf82374e7bf5eba7",
+      "size": 32917,
+      "normalized_sha256": "bdcd0e7a3bff781958959802bdc1e3d7da4225e48c00ae99bf82374e7bf5eba7"
     },
     "docs/client-new-uploads.md": {
       "role": "index",
