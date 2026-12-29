@@ -61,7 +61,7 @@ function captions({api,base,cid,tracks,host,side,video,playable}){
   return ()=>{version++;if(layer)layer.mode='disabled';};
 }
 
-export function mountPlayer({api,base,cid,part,host,side,tracks=[]}) {
+export function mountPlayer({api,base,cid,part,unavailable=false,host,side,tracks=[]}) {
   host.innerHTML=`
     <div class="lv-screen"><video controls playsinline preload="metadata"></video><canvas aria-hidden="true"></canvas></div>
     <div class="lv-no-video" hidden>此分 P 未保存视频</div>
@@ -171,7 +171,9 @@ export function mountPlayer({api,base,cid,part,host,side,tracks=[]}) {
     video.src=base+'/media/'+cid;
   }else{
     screen.hidden=true;
-    host.querySelector('.lv-no-video').hidden=false;
+    const hint=host.querySelector('.lv-no-video');
+    if(unavailable)hint.textContent='视频文件缺失或大小异常。请检查本地目录，恢复文件后重新打开此页。';
+    hint.hidden=false;
   }
   const resize=new ResizeObserver(draw);
   resize.observe(screen);

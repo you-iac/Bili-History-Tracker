@@ -18,6 +18,8 @@ test('本地卡片能区分损坏目录、只保存互动和长视频',()=>{
   assert.equal(cardState({Unavailable:true}),'目录不可用');
   assert.equal(cardState({Danmaku:true,Comments:true}),'评论 · 弹幕');
   assert.equal(cardState({Videos:2,Duration:3661}),'1:01:01');
+  assert.equal(cardState({UnavailableVideos:1,Comments:true}),'视频不可用');
+  assert.equal(cardState({Videos:1,Duration:90,UnavailableVideos:1}),'01:30');
   assert.equal(duration(8.95),'00:08');
 });
 

@@ -8,15 +8,46 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
+
+type archiveWriter struct {
+	*httptest.ResponseRecorder
+	service *Service
+	locked  bool
+}
+
+func (w *archiveWriter) Write(b []byte) (int, error) {
+	if w.service.mu.TryLock() {
+		w.service.mu.Unlock()
+	} else {
+		w.locked = true
+	}
+	return w.ResponseRecorder.Write(b)
+}
+
+func TestArchiveListRespondsWithoutQueueLock(t *testing.T) {
+	s := &Service{state: State{Archives: map[string]Archive{testBV: {BV: testBV, Dir: "local"}}}}
+	mux := http.NewServeMux()
+	s.Routes(mux)
+	w := &archiveWriter{ResponseRecorder: httptest.NewRecorder(), service: s}
+	mux.ServeHTTP(w, httptest.NewRequest("GET", "/api/archives", nil))
+	var got map[string]Archive
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &got) != nil || got[testBV].Dir != "local" || w.locked {
+		t.Fatalf("旧索引响应阻塞队列=%t status=%d body=%s", w.locked, w.Code, w.Body)
+	}
+}
 
 func TestLocalVideoBrowse(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), testBV)
 	if e := os.Mkdir(dir, 0700); e != nil {
 		t.Fatal(e)
 	}
-	m := Manifest{Version: 1, BV: testBV, Aid: 1, Parts: map[string]Part{"8": {CID: 8, Page: 1, File: "video.mp4", Duration: 97}}, Updated: map[string]int64{"评论": 4, "弹幕8": 5}}
+	if err := os.WriteFile(filepath.Join(dir, "video.mp4"), []byte("test"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	m := Manifest{Version: 1, BV: testBV, Aid: 1, Parts: map[string]Part{"8": {CID: 8, Page: 1, File: "video.mp4", Size: 4, Duration: 97}}, Updated: map[string]int64{"评论": 4, "弹幕8": 5}}
 	if e := publish(dir, "manifest.json", m); e != nil {
 		t.Fatal(e)
 	}
@@ -114,4 +145,85 @@ func TestLocalVideoBrowse(t *testing.T) {
 	if len(old) != 2 || old[0].ID != "5" || old[1].Preview != nil {
 		t.Fatal(old)
 	}
+}
+
+func TestArchivePlaybackAvailability(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), testBV)
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	m := Manifest{Version: 1, BV: testBV, Aid: 1, Updated: map[string]int64{"评论": 1}, Parts: map[string]Part{
+		"11": {CID: 11, Page: 1, File: "P001.mp4", Size: 4, Duration: 60},
+		"12": {CID: 12, Page: 2, File: "P002.mp4", Size: 5, Duration: 30},
+		"13": {CID: 13, Page: 3, Duration: 20},
+		"14": {CID: 14, Page: 4, File: "P004.mp4"},
+	}}
+	if err := publish(dir, "manifest.json", m); err != nil {
+		t.Fatal(err)
+	}
+	if err := publish(dir, "metadata.json", Info{Bvid: testBV, Aid: 1}); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name, data string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("P002.mp4", "valid")
+	write("P004.mp4", "")
+	s := &Service{state: State{Archives: map[string]Archive{testBV: {BV: testBV, Dir: dir}}}}
+	mux := http.NewServeMux()
+	s.Routes(mux)
+	get := func(path string, code int, dst any) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest("GET", "/api/archives"+path, nil))
+		if w.Code != code || dst != nil && json.Unmarshal(w.Body.Bytes(), dst) != nil {
+			t.Fatalf("%s: %d %s", path, w.Code, w.Body.String())
+		}
+	}
+	check := func(count, duration int, missing ...string) {
+		t.Helper()
+		var cards struct {
+			Items []struct {
+				Videos, Duration, UnavailableVideos int
+				Comments                            bool
+			}
+		}
+		get("?view=cards", 200, &cards)
+		if len(cards.Items) != 1 || cards.Items[0].Videos != count || cards.Items[0].Duration != duration ||
+			cards.Items[0].UnavailableVideos != len(missing) || !cards.Items[0].Comments {
+			t.Errorf("卡片与本地文件不符: %+v", cards)
+		}
+		var detail struct {
+			Manifest
+			UnavailableMedia map[string]bool
+		}
+		get("/"+testBV, 200, &detail)
+		if len(detail.UnavailableMedia) != len(missing) || len(detail.Parts) != len(m.Parts) {
+			t.Errorf("详情不可用分 P: %v", detail.UnavailableMedia)
+		}
+		for key, part := range m.Parts {
+			lost := slices.Contains(missing, key)
+			if detail.UnavailableMedia[key] != lost || (detail.Parts[key].File != "") != (part.File != "" && !lost) {
+				t.Errorf("播放入口 %s 不符: %+v", key, detail.Parts[key])
+			}
+			want := 200
+			if part.File == "" || lost {
+				want = 400
+			}
+			get("/"+testBV+"/media/"+key, want, nil)
+		}
+		if got := s.DownloadedVideos(t.Context(), []string{testBV}); (len(got) != 0) != (count > 0) {
+			t.Errorf("UP 回放入口不符: %v", got)
+		}
+	}
+	check(1, 30, "11", "14")
+	write("P002.mp4", "x")
+	check(0, 0, "11", "12", "14")
+	// 读取不能改写清单，文件放回后无需重新登记。
+	write("P001.mp4", "good")
+	write("P002.mp4", "valid")
+	check(2, 90, "14")
 }

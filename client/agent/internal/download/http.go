@@ -47,6 +47,9 @@ func (s *Service) register(dir string) (Archive, error) {
 	}
 	for _, p := range m.Parts {
 		if p.File != "" {
+			if !availableMedia(dir, p) {
+				return Archive{}, errors.New("媒体缺失或校验失败")
+			}
 			h, n, e := digest(filepath.Join(dir, p.File))
 			if e != nil || p.Hash != h || n != p.Size {
 				return Archive{}, errors.New("媒体缺失或校验失败")
@@ -268,10 +271,21 @@ func (s *Service) archive(w http.ResponseWriter, r *http.Request) {
 			fail(w, invalid)
 			return
 		}
+		// 只屏蔽本次读取的播放入口，原清单继续用于字幕定位及媒体恢复。
+		// 旧网页依赖 File 选择默认分 P，新网页还能区别未下载和文件不可用。
+		unavailable := make(map[string]bool)
+		for cid, p := range m.Parts {
+			if p.File != "" && !availableMedia(a.Dir, p) {
+				unavailable[cid] = true
+				p.File = ""
+				m.Parts[cid] = p
+			}
+		}
 		send(w, struct {
 			Manifest
-			Info Info
-		}{m, info})
+			Info             Info
+			UnavailableMedia map[string]bool `json:",omitempty"`
+		}{m, info, unavailable})
 		return
 	}
 	if kind == "subtitles" {
@@ -285,7 +299,7 @@ func (s *Service) archive(w http.ResponseWriter, r *http.Request) {
 	}
 	if kind == "media" {
 		p, ok := m.Parts[key]
-		if !ok || p.File == "" {
+		if !ok || !availableMedia(a.Dir, p) {
 			fail(w, invalid)
 			return
 		}

@@ -31,6 +31,7 @@ function avatar(name,src){
 export function cardState(item){
   if(item.Unavailable)return '目录不可用';
   if(item.Videos)return duration(item.Duration);
+  if(item.UnavailableVideos)return '视频不可用';
   return [item.Comments&&'评论',item.Danmaku&&'弹幕',item.Subtitles&&'字幕'].filter(Boolean).join(' · ')||'暂无视频';
 }
 function card(item,small=false){
@@ -44,6 +45,7 @@ function card(item,small=false){
   title.title=item.Title||item.BV;
   info.append(title,el('small','',item.Creator||item.BV));
   if(!small)info.append(el('small','lv-date','更新于 '+publishedAt(item.Updated)));
+  if(item.UnavailableVideos&&item.Videos)info.append(el('div','lv-warning',item.UnavailableVideos+' 个分 P 不可用'));
   a.append(cover,info);
   return a;
 }
@@ -178,7 +180,7 @@ function renderWatch(host,m,api,base,update,openFolder,organize){
     const tracks=m.Subtitles?.[cid]||[];
     const stamps=[tracks.length>0&&tracks.length+' 条字幕',p.File&&(p.Height?p.Height+'p':'本地视频'),updated['视频'+cid]&&'视频 '+publishedAt(updated['视频'+cid]),updated['弹幕'+cid]&&'弹幕 '+publishedAt(updated['弹幕'+cid])];
     source.textContent=stamps.filter(Boolean).join(' · ')||'本地记录';
-    dispose=mountPlayer({api,base,cid,part:p,host:player,side,tracks});
+    dispose=mountPlayer({api,base,cid,part:p,unavailable:m.UnavailableMedia?.[cid],host:player,side,tracks});
   }
   chapter.hidden=parts.length<=1;
   if(parts.length>1){
@@ -187,7 +189,7 @@ function renderWatch(host,m,api,base,update,openFolder,organize){
     for(const [cid,p] of parts){
       const b=button('',()=>choose(cid,p),'lv-part');
       b.dataset.cid=cid;
-      b.append(el('span','','P'+p.Page+'  '+p.Part),el('small','',p.File?duration(p.Duration):'无视频'));
+      b.append(el('span','','P'+p.Page+'  '+p.Part),el('small','',p.File?duration(p.Duration):m.UnavailableMedia?.[cid]?'视频不可用':'无视频'));
       list.append(b);
     }
   }

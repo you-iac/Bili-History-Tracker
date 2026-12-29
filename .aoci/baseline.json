@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-30T13:12:20Z",
-  "updated_at": "2026-12-29T11:16:00Z",
+  "updated_at": "2026-12-29T15:52:00Z",
   "files": {
     ".gitattributes": {
       "role": "index",
@@ -323,9 +323,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "9fc4ba3f99ba68552d17981663a5eec9658d457a587953beb913c668a520093c",
-      "size": 141367,
-      "normalized_sha256": "9fc4ba3f99ba68552d17981663a5eec9658d457a587953beb913c668a520093c"
+      "sha256": "4be13cba1ba1b2dd3a6917d644ac96235a03795b2112c1c151aaf04362be6551",
+      "size": 141435,
+      "normalized_sha256": "4be13cba1ba1b2dd3a6917d644ac96235a03795b2112c1c151aaf04362be6551"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -4801,18 +4801,18 @@
     },
     "client/agent/internal/download/browse.go": {
       "role": "index",
-      "sha256": "3e31a058f7e014ff5c901fc33bcbfd22e17454435220e706141084bdcf608473",
-      "size": 6062,
-      "normalized_sha256": "3e31a058f7e014ff5c901fc33bcbfd22e17454435220e706141084bdcf608473",
-      "format_sha256": "3e31a058f7e014ff5c901fc33bcbfd22e17454435220e706141084bdcf608473",
+      "sha256": "11bcfa0d6d24f0ac1a5019dde180e347a9eef18343f05b02e8c31d7a7ce5d7f0",
+      "size": 6343,
+      "normalized_sha256": "11bcfa0d6d24f0ac1a5019dde180e347a9eef18343f05b02e8c31d7a7ce5d7f0",
+      "format_sha256": "11bcfa0d6d24f0ac1a5019dde180e347a9eef18343f05b02e8c31d7a7ce5d7f0",
       "format_kind": "gofmt"
     },
     "client/agent/internal/download/browse_test.go": {
       "role": "observe",
-      "sha256": "610dad0ae24fa1f70a23ccd6ba8f8258d07452aaeb9a7a3feac59d980ce8ae75",
-      "size": 3705,
-      "normalized_sha256": "610dad0ae24fa1f70a23ccd6ba8f8258d07452aaeb9a7a3feac59d980ce8ae75",
-      "format_sha256": "610dad0ae24fa1f70a23ccd6ba8f8258d07452aaeb9a7a3feac59d980ce8ae75",
+      "sha256": "34020263c408e3cf468054fa3f020f90d96abfc8c3469a04ec8fcb7e9d41a4fc",
+      "size": 7504,
+      "normalized_sha256": "34020263c408e3cf468054fa3f020f90d96abfc8c3469a04ec8fcb7e9d41a4fc",
+      "format_sha256": "34020263c408e3cf468054fa3f020f90d96abfc8c3469a04ec8fcb7e9d41a4fc",
       "format_kind": "gofmt"
     },
     "client/agent/internal/download/command_other.go": {
@@ -4897,10 +4897,10 @@
     },
     "client/agent/internal/download/http.go": {
       "role": "index",
-      "sha256": "d9b7b5aa89b6f73dc42c7119f5a01249af84325b2aea579d5452f01078e09fe3",
-      "size": 10341,
-      "normalized_sha256": "d9b7b5aa89b6f73dc42c7119f5a01249af84325b2aea579d5452f01078e09fe3",
-      "format_sha256": "d9b7b5aa89b6f73dc42c7119f5a01249af84325b2aea579d5452f01078e09fe3",
+      "sha256": "8360bfccf7dc555943794fd8acdf6bbdeb0bceafb14acfc40b3787c28b4c2e5a",
+      "size": 10925,
+      "normalized_sha256": "8360bfccf7dc555943794fd8acdf6bbdeb0bceafb14acfc40b3787c28b4c2e5a",
+      "format_sha256": "8360bfccf7dc555943794fd8acdf6bbdeb0bceafb14acfc40b3787c28b4c2e5a",
       "format_kind": "gofmt"
     },
     "client/agent/internal/download/intake.go": {
@@ -6343,9 +6343,9 @@
     },
     "client/frontend/local-player.js": {
       "role": "index",
-      "sha256": "a5914d629390715d94508bb3bb6672f3c08fded105e006c57d011ba1436064f5",
-      "size": 8623,
-      "normalized_sha256": "a5914d629390715d94508bb3bb6672f3c08fded105e006c57d011ba1436064f5"
+      "sha256": "0f5454cfcf0e407e62bd2079562d8d6379334481477c82ace219a00814bff0af",
+      "size": 8798,
+      "normalized_sha256": "0f5454cfcf0e407e62bd2079562d8d6379334481477c82ace219a00814bff0af"
     },
     "client/frontend/local-videos.css": {
       "role": "index",
@@ -6355,15 +6355,15 @@
     },
     "client/frontend/local-videos.js": {
       "role": "index",
-      "sha256": "135acf1ee4e5d35eace80dcdd0c32178609b3827654e3767877cf86545621894",
-      "size": 15850,
-      "normalized_sha256": "135acf1ee4e5d35eace80dcdd0c32178609b3827654e3767877cf86545621894"
+      "sha256": "7149f341becc4f0be4982876154b47b3fd90dfed569ffae007daa888c09667dd",
+      "size": 16109,
+      "normalized_sha256": "7149f341becc4f0be4982876154b47b3fd90dfed569ffae007daa888c09667dd"
     },
     "client/frontend/local-videos.test.mjs": {
       "role": "index",
-      "sha256": "877d12c9a1bc27f7995350fc78f97a45dd0c608b2d10899ea94c6f14fd5657c7",
-      "size": 1746,
-      "normalized_sha256": "877d12c9a1bc27f7995350fc78f97a45dd0c608b2d10899ea94c6f14fd5657c7"
+      "sha256": "45b142328908c1bcfbb2d81635b6b4df62c5db2905189a576f48cdf49e88fab9",
+      "size": 1907,
+      "normalized_sha256": "45b142328908c1bcfbb2d81635b6b4df62c5db2905189a576f48cdf49e88fab9"
     },
     "client/frontend/navigation.js": {
       "role": "index",
@@ -6487,9 +6487,9 @@
     },
     "docs/client-local-download.md": {
       "role": "index",
-      "sha256": "fa1bdae335f058f8ebf5e5a88ecd84c80e66dac16a81bbeeee109ffcfddc2eeb",
-      "size": 31363,
-      "normalized_sha256": "fa1bdae335f058f8ebf5e5a88ecd84c80e66dac16a81bbeeee109ffcfddc2eeb"
+      "sha256": "9a05a075935c799a87509c8f50335ea1098cd0124c4f181f70bdb17dd75e9f28",
+      "size": 31976,
+      "normalized_sha256": "9a05a075935c799a87509c8f50335ea1098cd0124c4f181f70bdb17dd75e9f28"
     },
     "docs/client-new-uploads.md": {
       "role": "index",

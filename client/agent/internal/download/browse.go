@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -18,6 +19,7 @@ type archiveCard struct {
 	BV, Title, Pic, Creator                   string
 	Updated, Duration                         int64
 	Parts, Videos                             int
+	UnavailableVideos                         int `json:",omitempty"`
 	Comments, Danmaku, Subtitles, Unavailable bool
 }
 
@@ -40,6 +42,15 @@ func archiveInfo(a Archive, m Manifest) (Info, error) {
 	return info, nil
 }
 
+// 清单归属已由 manifest 校验。列表和详情只核对当前文件类型、长度，扫描和复用时才读完整摘要。
+func availableMedia(dir string, p Part) bool {
+	if p.File == "" || p.Size <= 0 {
+		return false
+	}
+	st, err := os.Lstat(filepath.Join(dir, p.File))
+	return err == nil && st.Mode().IsRegular() && st.Size() == p.Size
+}
+
 func cardFor(a Archive) archiveCard {
 	card := archiveCard{BV: a.BV, Title: a.Title, Updated: a.Updated}
 	m, v, err := readArchive(a)
@@ -51,9 +62,11 @@ func cardFor(a Archive) archiveCard {
 	card.Subtitles = len(m.Subtitles) > 0
 	card.Comments = m.Updated["评论"] > 0
 	for cid, p := range m.Parts {
-		if p.File != "" {
+		if availableMedia(a.Dir, p) {
 			card.Videos++
 			card.Duration += int64(p.Duration)
+		} else if p.File != "" {
+			card.UnavailableVideos++
 		}
 		if m.Updated["弹幕"+cid] > 0 {
 			card.Danmaku = true
@@ -84,13 +97,8 @@ func (s *Service) DownloadedVideos(ctx context.Context, ids []string) []string {
 		if err != nil {
 			continue
 		}
-		// 列表轮询只核对文件类型和大小，避免反复读取整个 MP4 计算摘要。
 		for _, p := range m.Parts {
-			if p.File == "" || p.Size <= 0 {
-				continue
-			}
-			st, err := os.Lstat(filepath.Join(a.Dir, p.File))
-			if err == nil && st.Mode().IsRegular() && st.Size() == p.Size {
+			if availableMedia(a.Dir, p) {
 				saved = append(saved, a.BV)
 				break
 			}
@@ -104,8 +112,9 @@ func (s *Service) archiveList(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	s.mu.Lock()
 	if q.Get("view") != "cards" {
-		defer s.mu.Unlock()
-		send(w, s.state.Archives)
+		index := maps.Clone(s.state.Archives)
+		s.mu.Unlock()
+		send(w, index)
 		return
 	}
 	all := make([]Archive, 0, len(s.state.Archives))
