@@ -120,9 +120,25 @@ func (s *Service) collect(ctx context.Context, t *Task, i int, cookie string, k 
 	if _, e = db.Exec(schema); e != nil {
 		return e
 	}
-	// 仅恢复时校准一次，覆盖内容已提交而队列断电未更新的窗口。
+	// 两个库可以被分别恢复。内容库落后时，队列的完成标记不能用来跳过已丢失的页或段。
+	queuedRoots := it.Roots
 	if e = db.QueryRow("SELECT count(*),count(*) FILTER (WHERE root='0') FROM records WHERE scope=? AND seen=?", scope, t.ID).Scan(&it.Count, &it.Roots); e != nil {
 		return e
+	}
+	if it.Page == 0 && it.Roots < queuedRoots {
+		it.RootsDone = false
+		it.Scanned, it.Matched, it.EmptyPages = 0, 0, 0
+		if e = s.checkpoint(t, i, ""); e != nil {
+			return e
+		}
+	}
+	if it.Segments > 0 {
+		var committed int
+		if e = db.QueryRow("SELECT coalesce(max(segment),0) FROM segment_progress WHERE scope=? AND run=?", scope, t.ID).Scan(&committed); e != nil {
+			return e
+		}
+		// 只信任队列和内容库都确认的段。旧库没有段号时从第一段重读，仍按本轮 ID 去重。
+		it.Segments = min(it.Segments, committed)
 	}
 	save := func(rows []Record, replies *replyProgress) error {
 		if e := guard(); e != nil {

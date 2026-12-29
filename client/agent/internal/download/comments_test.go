@@ -1,4 +1,4 @@
-// 用模拟分页和真实队列、内容库验证评论规则、断点及不完整回复。
+// 用模拟分页和真实队列、内容库验证评论规则、未完成回复和互动采集断点。
 package download
 
 import (
@@ -386,7 +386,7 @@ func TestCommentRetryAfterRoots(t *testing.T) {
 }
 
 // 模拟重启，既不复用内存中的任务，也不借助上一次执行的临时表或网络状态。
-func retryCommentQueue(t *testing.T, s *Service, id string) Task {
+func retryDownloadQueue(t *testing.T, s *Service, id string) Task {
 	t.Helper()
 	reopened, err := New(s.dir, s.cookie, s.api)
 	if err != nil {
@@ -395,7 +395,158 @@ func retryCommentQueue(t *testing.T, s *Service, id string) Task {
 	if err = reopened.control(id, "retry"); err != nil {
 		t.Fatal(err)
 	}
-	return runCommentQueue(t, reopened, "完成")
+	return runDownloadQueue(t, reopened, "完成")
+}
+
+func TestRestartMissingCommentDatabase(t *testing.T) {
+	a := &commentAPI{failAt: "2", pages: []string{`[{"rpid":1,"rcount":1},{"rpid":2,"rcount":1}]`}}
+	r := defaultRule()
+	r.Mode = "full"
+	s := queuedComment(t, a, r)
+	task := runDownloadQueue(t, s, "失败")
+	if it := task.Items[0]; !it.RootsDone || it.Count != 3 {
+		t.Fatal(it, a.calls)
+	}
+	path := filepath.Join(task.Dir, "content.db")
+	if err := os.Rename(path, path+".bak"); err != nil {
+		t.Fatal(err)
+	}
+	a.failAt, a.calls = "", nil
+	task = retryDownloadQueue(t, s, task.ID)
+	if it := task.Items[0]; strings.Join(a.calls, ",") != "main2,1,2" || it.Count != 4 || it.Added != 4 {
+		t.Fatal("重建内容库后仍跳过已丢失的主楼或回复", it, a.calls)
+	}
+	assertComments(t, &task, "1,2", 1)
+}
+
+type checkpointSegmentAPI struct {
+	calls       []string
+	failAt      string
+	emptySecond bool
+}
+
+func (a *checkpointSegmentAPI) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.URL.Path != "/x/v2/dm/web/seg.so" {
+		return fakeAPI{}.RoundTrip(r)
+	}
+	n := r.URL.Query().Get("segment_index")
+	if n == "" {
+		return nil, fmt.Errorf("分段请求缺少段号")
+	}
+	a.calls = append(a.calls, n)
+	if n == a.failAt {
+		return nil, fmt.Errorf("中断弹幕分段")
+	}
+	if n == "2" && a.emptySecond {
+		return response(""), nil
+	}
+	return response(string([]byte{10, 6, 8, n[0], 58, 2, 104, 105})), nil
+}
+
+func TestRestartOlderSegmentDatabase(t *testing.T) {
+	for _, scenario := range []string{"empty", "nonempty", "legacy"} {
+		t.Run(scenario, func(t *testing.T) {
+			d := configDir(t)
+			a := &checkpointSegmentAPI{failAt: "2", emptySecond: scenario == "empty"}
+			s, err := New(func() string { return d }, func() string { return "SESSDATA=test" }, bilibili.New(&http.Client{Transport: a}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg := defaults()
+			cfg.Root = d
+			if err = s.writeSettings(cfg); err != nil {
+				t.Fatal(err)
+			}
+			info, account, err := s.preview(t.Context(), testBV)
+			if err != nil {
+				t.Fatal(err)
+			}
+			info.Pages[0].Duration = 800
+			if _, err = s.enqueue(Options{BV: testBV, Danmaku: true, Full: true, Pages: []int{1}}, info, account, false); err != nil {
+				t.Fatal(err)
+			}
+			first := runDownloadQueue(t, s, "失败")
+			path := filepath.Join(first.Dir, "content.db")
+			backup, err := os.ReadFile(path)
+			if err != nil || len(backup) == 0 || first.Items[0].Segments != 1 {
+				t.Fatal(err, first.Items)
+			}
+			reopened, err := New(s.dir, s.cookie, s.api)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = reopened.control(first.ID, "retry"); err != nil {
+				t.Fatal(err)
+			}
+			a.calls, a.failAt = nil, "3"
+			second := runDownloadQueue(t, reopened, "失败")
+			if strings.Join(a.calls, ",") != "2,3" || second.Items[0].Segments != 2 {
+				t.Fatal(a.calls, second.Items)
+			}
+			// 恢复只含首段的旧库，队列仍然记着前两段已提交。空段不能靠记录数判断。
+			if err = os.WriteFile(path, backup, 0600); err != nil {
+				t.Fatal(err)
+			}
+			calls := "2,3"
+			if scenario == "legacy" {
+				db, err := dbAt(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, err = db.Exec("DROP TABLE segment_progress")
+				if closeErr := db.Close(); err != nil || closeErr != nil {
+					t.Fatal(err, closeErr)
+				}
+				calls = "1,2,3"
+			}
+			a.calls, a.failAt = nil, ""
+			last := retryDownloadQueue(t, reopened, first.ID)
+			want := 3
+			if a.emptySecond {
+				want--
+			}
+			if it := last.Items[0]; strings.Join(a.calls, ",") != calls || it.Count != want || it.Segments != 3 || it.Added != want {
+				t.Fatal("恢复后遗漏未提交的弹幕段", a.calls, it)
+			}
+			db, err := dbAt(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			var segment, complete, events int
+			if err := db.QueryRow(`SELECT segment,complete,(SELECT count(*) FROM change_events WHERE run=p.run AND scope=p.scope)
+FROM segment_progress p JOIN sync_runs USING(run,scope) WHERE p.run=? AND p.scope='123'`, first.ID).Scan(&segment, &complete, &events); err != nil || segment != 3 || complete != 1 || events != want {
+				t.Fatal("断点或事件错误", err, segment, complete, events)
+			}
+		})
+	}
+}
+
+func TestSegmentCheckpointRollback(t *testing.T) {
+	db, err := dbAt(filepath.Join(t.TempDir(), "content.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(schema); err != nil {
+		t.Fatal(err)
+	}
+	item := Item{Kind: "弹幕", Page: 1}
+	if err := mergeBatch(db, "run", "123", nil, &item, nil); err != nil {
+		t.Fatal(err)
+	}
+	item.Segments = 1
+	if _, err := db.Exec(`CREATE TRIGGER fail_progress BEFORE UPDATE ON sync_runs BEGIN SELECT RAISE(ABORT,'failed'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := mergeBatch(db, "run", "123", []Record{{ID: "23", Text: "新弹幕"}}, &item, nil); err == nil {
+		t.Fatal("模拟写入失败未生效")
+	}
+	var segment, records, events int
+	if err := db.QueryRow(`SELECT segment,(SELECT count(*) FROM records),(SELECT count(*) FROM change_events)
+FROM segment_progress WHERE scope='123' AND run='run'`).Scan(&segment, &records, &events); err != nil || segment != 1 || records != 0 || events != 0 || item.Count != 0 {
+		t.Fatal("失败后数据库或内存进度被推进", segment, records, events, item, err)
+	}
 }
 
 func TestCommentRestartDuringUnderreportedThread(t *testing.T) {
@@ -405,13 +556,13 @@ func TestCommentRestartDuringUnderreportedThread(t *testing.T) {
 	r := defaultRule()
 	r.Mode = "full"
 	s := queuedComment(t, a, r)
-	task := runCommentQueue(t, s, "失败")
+	task := runDownloadQueue(t, s, "失败")
 	if it := task.Items[0]; !it.RootsDone || it.Count != 10 || it.Gaps != 0 {
 		t.Fatal(it, a.calls)
 	}
 	assertComments(t, &task, "2,1", 0)
 	a.failAt, a.filled, a.calls = "", true, nil
-	task = retryCommentQueue(t, s, task.ID)
+	task = retryDownloadQueue(t, s, task.ID)
 	if it := task.Items[0]; strings.Join(a.calls, ",") != "1,1" || it.Count != 11 || it.Added != 11 {
 		t.Fatal("应跳过已完成的楼层并补齐第八条回复", it, a.calls)
 	}
@@ -425,10 +576,10 @@ func TestCommentRestartDuringInlineReplies(t *testing.T) {
 	r := defaultRule()
 	r.Mode, r.RootsFirst = "full", false
 	s := queuedComment(t, a, r)
-	task := runCommentQueue(t, s, "失败")
+	task := runDownloadQueue(t, s, "失败")
 	assertComments(t, &task, "1,2", 0)
 	a.failAt, a.calls = "", nil
-	task = retryCommentQueue(t, s, task.ID)
+	task = retryDownloadQueue(t, s, task.ID)
 	it := task.Items[0]
 	if !it.RootsDone || it.Count != 6 || it.Scanned != 3 || it.Matched != 3 || strings.Join(a.calls, ",") != "2,main2,3" {
 		t.Fatal(it, a.calls, a.offsets)
@@ -443,7 +594,7 @@ func TestCommentRestartLegacyCheckpoint(t *testing.T) {
 	r := defaultRule()
 	r.Mode, r.RootsFirst = "full", false
 	s := queuedComment(t, a, r)
-	task := runCommentQueue(t, s, "失败")
+	task := runDownloadQueue(t, s, "失败")
 	// 旧版已保存第二页，队列仍指向第二页，内容库没有楼层进度表。
 	db, err := dbAt(filepath.Join(task.Dir, "content.db"))
 	if err != nil {
@@ -461,7 +612,7 @@ func TestCommentRestartLegacyCheckpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.failAt, a.calls, a.offsets = "", nil, nil
-	task = retryCommentQueue(t, s, task.ID)
+	task = retryDownloadQueue(t, s, task.ID)
 	it := task.Items[0]
 	if it.Count != 6 || it.Added != 6 || it.Matched != 3 || it.Scanned != 3 || strings.Join(a.offsets, ",") != ",1,2" {
 		t.Fatal(it, a.calls, a.offsets)
@@ -484,19 +635,19 @@ func TestCommentRestartAfterInterruptedPageRetry(t *testing.T) {
 		}
 		return a.RoundTrip(req)
 	})})
-	task := runCommentQueue(t, s, "失败")
+	task := runDownloadQueue(t, s, "失败")
 	if it := task.Items[0]; it.Scanned != 1 || it.Matched != 1 || it.Roots != 1 {
 		t.Errorf("未提交的页面被计数: %+v", it)
 	}
 	a.failAt = ""
-	task = retryCommentQueue(t, s, task.ID)
+	task = retryDownloadQueue(t, s, task.ID)
 	if it := task.Items[0]; it.Scanned != 3 || it.Matched != 3 || it.Roots != 3 {
 		t.Fatal(it, a.offsets)
 	}
 	assertComments(t, &task, "1,2,3", 1)
 }
 
-func runCommentQueue(t *testing.T, s *Service, status string) Task {
+func runDownloadQueue(t *testing.T, s *Service, status string) Task {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
@@ -525,7 +676,7 @@ func TestCommentSmartStopRestart(t *testing.T) {
 	r.SmartStop, r.EmptyPageLimit = true, 2
 	a := &commentAPI{failAt: "main", pages: []string{`[{"rpid":1}]`, `[{"rpid":2}]`, `[{"rpid":3,"like":20}]`}}
 	s := queuedComment(t, a, r)
-	task := runCommentQueue(t, s, "失败")
+	task := runDownloadQueue(t, s, "失败")
 	s, err := New(s.dir, s.cookie, s.api)
 	if err != nil {
 		t.Fatal(err)
@@ -537,7 +688,7 @@ func TestCommentSmartStopRestart(t *testing.T) {
 	if err = s.control(task.ID, "retry"); err != nil {
 		t.Fatal(err)
 	}
-	task = runCommentQueue(t, s, "完成")
+	task = runDownloadQueue(t, s, "完成")
 	if it := task.Items[0]; it.Outcome != "smart_stop" || it.Scanned != 2 || it.Roots != 0 || strings.Join(a.offsets, ",") != ",1,1" {
 		t.Fatal(it, a.offsets)
 	}
@@ -548,7 +699,7 @@ func TestCommentPartialQueueRetry(t *testing.T) {
 	r := defaultRule()
 	r.Mode = "full"
 	s := queuedComment(t, a, r)
-	task := runCommentQueue(t, s, "部分完成")
+	task := runDownloadQueue(t, s, "部分完成")
 	if it := task.Items[0]; it.RootsDone || it.Count != 2 || !strings.Contains(it.Message, "重试 3 次") {
 		t.Fatal(it)
 	}
@@ -566,7 +717,7 @@ func TestCommentPartialQueueRetry(t *testing.T) {
 	if err := s.control(task.ID, "retry"); err != nil {
 		t.Fatal(err)
 	}
-	task = runCommentQueue(t, s, "完成")
+	task = runDownloadQueue(t, s, "完成")
 	assertComments(t, &task, "1,2,3", 1)
 	if m, err := manifest(task.Dir); err != nil || m.CommentScope != "完整核对" {
 		t.Fatal(err, m.CommentScope)

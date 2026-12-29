@@ -23,6 +23,7 @@ CREATE INDEX IF NOT EXISTS thread ON records(scope,root,ms,id);
 CREATE INDEX IF NOT EXISTS by_run ON records(scope,seen);
 CREATE INDEX IF NOT EXISTS timeline ON records(scope,ms,id);
 CREATE TABLE IF NOT EXISTS reply_progress(root TEXT PRIMARY KEY,run TEXT NOT NULL,expected INTEGER NOT NULL,done INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS segment_progress(scope TEXT PRIMARY KEY,run TEXT NOT NULL,segment INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS change_events(run TEXT,scope TEXT,id TEXT,kind TEXT,at INTEGER,old TEXT,PRIMARY KEY(run,scope,id,kind));
 CREATE TABLE IF NOT EXISTS sync_runs(run TEXT,scope TEXT,started INTEGER,ended INTEGER DEFAULT 0,complete INTEGER DEFAULT 0,progress INTEGER DEFAULT 0,PRIMARY KEY(run,scope));` + readableSchema
 
@@ -105,6 +106,12 @@ func mergeBatch(db *sql.DB, run, scope string, rows []Record, it *Item, replies 
 	if replies != nil {
 		if _, e = tx.Exec("INSERT OR REPLACE INTO reply_progress(root,run,expected,done) VALUES(?,?,?,?)",
 			replies.ID, run, replies.Replies, replies.done); e != nil {
+			return e
+		}
+	}
+	// sync_runs.progress 是写入批次数，重放会重复计数。弹幕另记实际段号，空段也要提交。
+	if it != nil && it.Kind == "弹幕" {
+		if _, e = tx.Exec("INSERT OR REPLACE INTO segment_progress(scope,run,segment) VALUES(?,?,?)", scope, run, it.Segments+1); e != nil {
 			return e
 		}
 	}
