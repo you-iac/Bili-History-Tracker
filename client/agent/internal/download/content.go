@@ -22,15 +22,16 @@ CREATE TABLE IF NOT EXISTS records(scope TEXT,id TEXT,root TEXT,ms INTEGER,likes
 CREATE INDEX IF NOT EXISTS thread ON records(scope,root,ms,id);
 CREATE INDEX IF NOT EXISTS by_run ON records(scope,seen);
 CREATE INDEX IF NOT EXISTS timeline ON records(scope,ms,id);
+CREATE TABLE IF NOT EXISTS reply_progress(root TEXT PRIMARY KEY,run TEXT NOT NULL,expected INTEGER NOT NULL,done INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS change_events(run TEXT,scope TEXT,id TEXT,kind TEXT,at INTEGER,old TEXT,PRIMARY KEY(run,scope,id,kind));
 CREATE TABLE IF NOT EXISTS sync_runs(run TEXT,scope TEXT,started INTEGER,ended INTEGER DEFAULT 0,complete INTEGER DEFAULT 0,progress INTEGER DEFAULT 0,PRIMARY KEY(run,scope));` + readableSchema
 
 func merge(db *sql.DB, run, scope string, rows []Record) error {
-	return mergeBatch(db, run, scope, rows, nil)
+	return mergeBatch(db, run, scope, rows, nil, nil)
 }
 
 // 按成功提交的新见 ID 累计进度，避免每保存一页回复就重新扫描本轮全部记录。
-func mergeBatch(db *sql.DB, run, scope string, rows []Record, it *Item) error {
+func mergeBatch(db *sql.DB, run, scope string, rows []Record, it *Item, replies *replyProgress) error {
 	count, roots := 0, 0
 	tx, e := db.Begin()
 	if e != nil {
@@ -97,6 +98,13 @@ func mergeBatch(db *sql.DB, run, scope string, rows []Record, it *Item) error {
 		}
 		_, e = tx.Exec(`INSERT INTO records(scope,id,root,ms,likes,data,first,last,status,seen,prev) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(scope,id) DO UPDATE SET prev=likes,likes=excluded.likes,data=excluded.data,root=excluded.root,ms=excluded.ms,last=CASE WHEN excluded.status='已删除' THEN last ELSE excluded.last END,missing=0,since=0,status=excluded.status,seen=excluded.seen`, scope, r.ID, r.Root, r.MS, r.Likes, b, now, now, next, run, r.Likes)
 		if e != nil {
+			return e
+		}
+	}
+	// 只保存各楼最近一轮的进度。重放时即使整页都是已存记录，也要提交完成标记。
+	if replies != nil {
+		if _, e = tx.Exec("INSERT OR REPLACE INTO reply_progress(root,run,expected,done) VALUES(?,?,?,?)",
+			replies.ID, run, replies.Replies, replies.done); e != nil {
 			return e
 		}
 	}

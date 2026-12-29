@@ -15,14 +15,15 @@ import (
 )
 
 type commentAPI struct {
-	calls       []string
-	pages       []string
-	failAt      string
-	gap         bool
-	filled      bool
-	fixedOffset bool
-	duplicates  int
-	offsets     []string
+	calls         []string
+	pages         []string
+	failAt        string
+	failReplyPage string
+	gap           bool
+	filled        bool
+	fixedOffset   bool
+	duplicates    int
+	offsets       []string
 }
 
 func (a *commentAPI) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -59,7 +60,7 @@ func (a *commentAPI) RoundTrip(r *http.Request) (*http.Response, error) {
 	case "/x/v2/reply/reply":
 		root := q.Get("root")
 		a.calls = append(a.calls, root)
-		if a.failAt == root {
+		if a.failAt == root && (a.failReplyPage == "" || a.failReplyPage == q.Get("pn")) {
 			return response(`{"code":-400}`), nil
 		}
 		data = fmt.Sprintf(`{"page":{"count":1},"replies":[{"rpid":%s0,"root":%s}]}`, root, root)
@@ -382,6 +383,117 @@ func TestCommentRetryAfterRoots(t *testing.T) {
 		t.Fatal(a.calls)
 	}
 	assertComments(t, task, "1,2", 1)
+}
+
+// 模拟重启，既不复用内存中的任务，也不借助上一次执行的临时表或网络状态。
+func retryCommentQueue(t *testing.T, s *Service, id string) Task {
+	t.Helper()
+	reopened, err := New(s.dir, s.cookie, s.api)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = reopened.control(id, "retry"); err != nil {
+		t.Fatal(err)
+	}
+	return runCommentQueue(t, reopened, "完成")
+}
+
+func TestCommentRestartDuringUnderreportedThread(t *testing.T) {
+	a := &commentAPI{gap: true, failAt: "1", failReplyPage: "2", pages: []string{
+		`[{"rpid":2,"rcount":1},{"rpid":1,"rcount":1}]`,
+	}}
+	r := defaultRule()
+	r.Mode = "full"
+	s := queuedComment(t, a, r)
+	task := runCommentQueue(t, s, "失败")
+	if it := task.Items[0]; !it.RootsDone || it.Count != 10 || it.Gaps != 0 {
+		t.Fatal(it, a.calls)
+	}
+	assertComments(t, &task, "2,1", 0)
+	a.failAt, a.filled, a.calls = "", true, nil
+	task = retryCommentQueue(t, s, task.ID)
+	if it := task.Items[0]; strings.Join(a.calls, ",") != "1,1" || it.Count != 11 || it.Added != 11 {
+		t.Fatal("应跳过已完成的楼层并补齐第八条回复", it, a.calls)
+	}
+	assertComments(t, &task, "2,1", 1)
+}
+
+func TestCommentRestartDuringInlineReplies(t *testing.T) {
+	a := &commentAPI{failAt: "2", pages: []string{
+		`[{"rpid":1,"rcount":1}]`, `[{"rpid":2,"rcount":1}]`, `[{"rpid":3,"rcount":1}]`,
+	}}
+	r := defaultRule()
+	r.Mode, r.RootsFirst = "full", false
+	s := queuedComment(t, a, r)
+	task := runCommentQueue(t, s, "失败")
+	assertComments(t, &task, "1,2", 0)
+	a.failAt, a.calls = "", nil
+	task = retryCommentQueue(t, s, task.ID)
+	it := task.Items[0]
+	if !it.RootsDone || it.Count != 6 || it.Scanned != 3 || it.Matched != 3 || strings.Join(a.calls, ",") != "2,main2,3" {
+		t.Fatal(it, a.calls, a.offsets)
+	}
+	assertComments(t, &task, "1,2,3", 1)
+}
+
+func TestCommentRestartLegacyCheckpoint(t *testing.T) {
+	a := &commentAPI{failAt: "2", pages: []string{
+		`[{"rpid":1,"rcount":1}]`, `[{"rpid":2,"rcount":1}]`, `[{"rpid":3,"rcount":1}]`,
+	}}
+	r := defaultRule()
+	r.Mode, r.RootsFirst = "full", false
+	s := queuedComment(t, a, r)
+	task := runCommentQueue(t, s, "失败")
+	// 旧版已保存第二页，队列仍指向第二页，内容库没有楼层进度表。
+	db, err := dbAt(filepath.Join(task.Dir, "content.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec("DROP TABLE reply_progress"); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s.state.Tasks[0].Items[0].CursorRoots = 0
+	s.state.Cursors[task.ID] = "1"
+	if err = s.save(); err != nil {
+		t.Fatal(err)
+	}
+	a.failAt, a.calls, a.offsets = "", nil, nil
+	task = retryCommentQueue(t, s, task.ID)
+	it := task.Items[0]
+	if it.Count != 6 || it.Added != 6 || it.Matched != 3 || it.Scanned != 3 || strings.Join(a.offsets, ",") != ",1,2" {
+		t.Fatal(it, a.calls, a.offsets)
+	}
+	assertComments(t, &task, "1,2,3", 1)
+}
+
+func TestCommentRestartAfterInterruptedPageRetry(t *testing.T) {
+	a := &commentAPI{failAt: "main", pages: []string{
+		`[{"rpid":1}]`, `[{"rpid":2}]`, `[{"rpid":3}]`,
+	}}
+	r := defaultRule()
+	r.Mode = "full"
+	s := queuedComment(t, a, r)
+	// 第二页首次缺游标，原位重试时网络中断。尚未提交的第二页不应计入队列。
+	s.api = bilibili.New(&http.Client{Transport: intakeTransport(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Path == "/x/v2/reply/wbi/main" && len(a.offsets) == 1 {
+			a.offsets = append(a.offsets, "1")
+			return response(`{"code":0,"data":{"cursor":{"is_end":false},"replies":[{"rpid":2}]}}`), nil
+		}
+		return a.RoundTrip(req)
+	})})
+	task := runCommentQueue(t, s, "失败")
+	if it := task.Items[0]; it.Scanned != 1 || it.Matched != 1 || it.Roots != 1 {
+		t.Errorf("未提交的页面被计数: %+v", it)
+	}
+	a.failAt = ""
+	task = retryCommentQueue(t, s, task.ID)
+	if it := task.Items[0]; it.Scanned != 3 || it.Matched != 3 || it.Roots != 3 {
+		t.Fatal(it, a.offsets)
+	}
+	assertComments(t, &task, "1,2,3", 1)
 }
 
 func runCommentQueue(t *testing.T, s *Service, status string) Task {

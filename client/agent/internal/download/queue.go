@@ -51,6 +51,7 @@ type Item struct {
 	Count, Added, Missing, Restored, Segments int
 	Roots, Scanned, Matched, Gaps             int
 	RootsDone                                 bool     `json:",omitempty"`
+	CursorRoots                               int      `json:",omitempty"`
 	EmptyPages                                int      `json:",omitempty"`
 	ReplyGaps                                 []string `json:",omitempty"`
 	Bytes                                     int64
@@ -404,11 +405,13 @@ func (s *Service) checkpoint(t *Task, i int, next string) error {
 	defer s.mu.Unlock()
 	if next == "" {
 		delete(s.state.Cursors, t.ID)
+		t.Items[i].CursorRoots = 0
 	} else {
 		if s.state.Cursors == nil {
 			s.state.Cursors = map[string]string{}
 		}
 		s.state.Cursors[t.ID] = next
+		t.Items[i].CursorRoots = t.Items[i].Roots
 	}
 	return s.progressLocked(t, i)
 }
@@ -512,7 +515,7 @@ func (s *Service) execute(ctx context.Context, t *Task, tools string, configErr 
 			}
 		}
 	}()
-	// 三种内容各占一个槽位，只有清单发布和队列持久化需要互斥。
+	// 四种内容各占一个槽位，只有清单发布和队列持久化需要互斥。
 	var wg sync.WaitGroup
 	for _, kind := range []string{"视频", "弹幕", "评论", "字幕"} {
 		wg.Add(1)

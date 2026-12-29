@@ -48,37 +48,32 @@ type thread struct {
 	Replies int64
 }
 
-// 中断后从同一轮的已存主楼恢复名额和待补楼层。只保留 ID 和计数。
-func resumeRoots(db *sql.DB, run string, expand bool, gaps []string) (map[int64]bool, []thread, error) {
+// 完成标记只对同轮有效。旧库和中断时没有标记的楼层按需重读，不能从已存条数推断读完。
+func resumeRoots(db *sql.DB, run string, expand bool) (map[int64]bool, []thread, error) {
 	seen := map[int64]bool{}
-	retry := make(map[string]bool, len(gaps))
-	for _, id := range gaps {
-		retry[id] = true
-	}
-	rows, err := db.Query(`WITH saved AS (
-        SELECT root,count(*) n FROM records WHERE scope='评论' AND root<>'0' AND seen=? GROUP BY root
-    )
-    SELECT r.id,r.data,coalesce(saved.n,0) FROM records r LEFT JOIN saved ON saved.root=r.id
-    WHERE r.scope='评论' AND r.root='0' AND r.seen=? ORDER BY r.rowid`, run, run)
+	rows, err := db.Query(`SELECT r.id,r.data,coalesce(p.expected,0),coalesce(p.done,0)
+    FROM records r LEFT JOIN reply_progress p ON p.root=r.id AND p.run=r.seen
+    WHERE r.scope='评论' AND r.root='0' AND r.seen=? ORDER BY r.rowid`, run)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer rows.Close()
 	var pending []thread
 	for rows.Next() {
-		var id, saved int64
+		var id, expected int64
+		var done bool
 		var data []byte
-		if err = rows.Scan(&id, &data, &saved); err != nil {
+		if err = rows.Scan(&id, &data, &expected, &done); err != nil {
 			return nil, nil, err
 		}
 		seen[id] = true
-		if expand {
+		if expand && !done {
 			var root thread
 			if err = json.Unmarshal(data, &root); err != nil {
 				return nil, nil, err
 			}
-			// 主楼给出的回复数可能低于楼中楼接口，已知有缺口的楼层仍要重读。
-			if root.Replies > saved || retry[root.ID] {
+			root.Replies = max(root.Replies, expected)
+			if root.Replies > 0 {
 				pending = append(pending, root)
 			}
 		}
@@ -141,19 +136,25 @@ func selectRoots(db *sql.DB, n int, emit func([]Record) error) error {
 	return nil
 }
 
-func (s *Service) comments(ctx context.Context, t *Task, i int, cookie string, k bilibili.Keys, db *sql.DB, save func([]Record) error) error {
+func (s *Service) comments(ctx context.Context, t *Task, i int, cookie string, k bilibili.Keys, db *sql.DB, save func([]Record, *replyProgress) error) error {
 	it, v := &t.Items[i], t.rule()
 	aid := number(t.Info.Aid)
 	expand := v.ReplyMode == "page" || v.ReplyMode == "all"
-	seen, pending, err := resumeRoots(db, t.ID, expand, it.ReplyGaps)
+	seen, pending, err := resumeRoots(db, t.ID, expand)
 	if err != nil {
 		return err
 	}
 	it.Gaps, it.Outcome, it.Message = 0, "", ""
 	var gaps []string
+	saveReplies := func(batch []Record, replies *replyProgress) error {
+		if err := save(batch, replies); err != nil {
+			return err
+		}
+		return s.progress(t, i)
+	}
 	drain := func() error {
 		for _, root := range pending {
-			if err := s.replies(ctx, cookie, k, aid, t.Info.Owner.Mid, root, v.ReplyMode == "all", save); err != nil {
+			if err := s.replies(ctx, cookie, k, aid, t.Info.Owner.Mid, root, v.ReplyMode == "all", saveReplies); err != nil {
 				if _, ok := err.(pageIssue); !ok {
 					return err
 				}
@@ -165,8 +166,14 @@ func (s *Service) comments(ctx context.Context, t *Task, i int, cookie string, k
 		return nil
 	}
 	emit := func(batch []Record) error {
-		if err := save(batch); err != nil {
+		if err := save(batch, nil); err != nil {
 			return err
+		}
+		// 百分比模式在读完主列表后分批保存，没有可复用的主列表游标。
+		if v.LimitMode == "percent" {
+			if err := s.progress(t, i); err != nil {
+				return err
+			}
 		}
 		if !expand {
 			return nil
@@ -176,14 +183,11 @@ func (s *Service) comments(ctx context.Context, t *Task, i int, cookie string, k
 				pending = append(pending, thread{r.ID, r.Replies})
 			}
 		}
-		if !v.RootsFirst {
-			return drain()
-		}
 		return nil
 	}
 	var notes []string
 	if !it.RootsDone {
-		err = s.mainPages(ctx, t, i, cookie, k, db, seen, emit)
+		err = s.mainPages(ctx, t, i, cookie, k, db, seen, emit, drain)
 		if issue, ok := err.(pageIssue); ok {
 			// 后续可手动重试。保留已提交的主楼，并继续补齐它们的楼中楼。
 			it.Outcome = "partial"
@@ -239,12 +243,16 @@ func (r reply) group(owner int64, preview bool) []Record {
 	return group
 }
 
-func (s *Service) mainPages(ctx context.Context, t *Task, i int, cookie string, k bilibili.Keys, db *sql.DB, seen map[int64]bool, emit func([]Record) error) error {
+func (s *Service) mainPages(ctx context.Context, t *Task, i int, cookie string, k bilibili.Keys, db *sql.DB, seen map[int64]bool, emit func([]Record) error, drain func() error) error {
 	it, v := &t.Items[i], t.rule()
 	if v.LimitMode == "count" && it.Roots >= v.Limit {
 		return nil
 	}
 	offset := s.commentCursor(t.ID)
+	// 内容库先于队列提交。两次提交间断电或沿用旧断点时，从首页重建筛选计数并按 ID 去重。
+	if it.CursorRoots != it.Roots {
+		offset = ""
+	}
 	percent := v.LimitMode == "percent"
 	if percent {
 		// 临时表随连接关闭而销毁，未选完前的重试须从首页重新计算分母。
@@ -263,9 +271,15 @@ func (s *Service) mainPages(ctx context.Context, t *Task, i int, cookie string, 
 	resumed := offset != ""
 	checked := map[int64]bool{}
 	for p := 0; p < 100000; p++ {
+		// 逐页补回复前，上一页的游标和连续空页数已一起保存。恢复时先补尚未完成的楼层。
+		if !v.RootsFirst {
+			if err := drain(); err != nil {
+				return err
+			}
+		}
 		q := url.Values{"type": {"1"}, "oid": {number(t.Info.Aid)}, "mode": {mode}, "pagination_str": {fmt.Sprintf(`{"offset":%q}`, offset)}, "plat": {"1"}, "web_location": {"1315875"}}
 		// 同页重试共享去重结果。用筛选前的新 ID 判断翻页进展，筛选后的新增数只用于智能停止。
-		scannedBefore, matchedBefore := it.Scanned, it.Matched
+		scanned, matched := 0, 0
 		var batch []Record
 		var staged [][]Record
 		selected := it.Roots
@@ -282,11 +296,11 @@ func (s *Service) mainPages(ctx context.Context, t *Task, i int, cookie string, 
 					continue
 				}
 				checked[r.Rpid] = true
-				it.Scanned++
+				scanned++
 				if !v.matches(r) {
 					continue
 				}
-				it.Matched++
+				matched++
 				if seen[r.Rpid] {
 					continue
 				}
@@ -310,7 +324,7 @@ func (s *Service) mainPages(ctx context.Context, t *Task, i int, cookie string, 
 					return pageIssue("缺少下一页游标")
 				}
 				// 平台可能复用同一游标返回不同内容，游标只用于构造下一次请求。
-				if it.Scanned == scannedBefore {
+				if scanned == 0 {
 					if len(page.roots) == 0 {
 						return pageIssue("分页返回空列表")
 					}
@@ -326,11 +340,16 @@ func (s *Service) mainPages(ctx context.Context, t *Task, i int, cookie string, 
 			if err := stageRoots(db, staged); err != nil {
 				return err
 			}
+		} else if err := emit(batch); err != nil {
+			return err
+		}
+		// 未提交的整页会在原游标重读，重试途中断网或保存失败时不能提前累计。
+		it.Scanned += scanned
+		it.Matched += matched
+		if percent {
 			if err := s.progress(t, i); err != nil {
 				return err
 			}
-		} else if err := emit(batch); err != nil {
-			return err
 		}
 		if end || pageErr != nil {
 			if percent {
@@ -343,7 +362,7 @@ func (s *Service) mainPages(ctx context.Context, t *Task, i int, cookie string, 
 			return pageErr
 		}
 		if v.SmartStop {
-			if it.Matched == matchedBefore {
+			if matched == 0 {
 				it.EmptyPages++
 				if it.EmptyPages >= v.EmptyPageLimit {
 					return nil

@@ -1,17 +1,16 @@
 //go:build !windows
 
-// 非 Windows 入口使用用户视频目录和标准子进程启动方式。
+// 非 Windows 入口使用用户视频目录，子进程取消策略由各平台的 mediaCommand 设置。
 package download
 
 import (
-	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 )
 
-func mediaCommand(ctx context.Context, path string, args ...string) *exec.Cmd {
-	return exec.CommandContext(ctx, path, args...)
+func startTransfer(cmd *exec.Cmd) (func(), error) {
+	return func() {}, cmd.Start()
 }
 
 func suggestTools() string { return "" }

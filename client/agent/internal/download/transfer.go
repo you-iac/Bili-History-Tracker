@@ -206,12 +206,14 @@ func (s *Service) transfer(ctx context.Context, t *Task, i int, cmd *exec.Cmd) (
 	it := &t.Items[i]
 	o := &toolOutput{stage: stageResolve, events: make(chan string, 8)}
 	cmd.Stdout, cmd.Stderr = o, o
-	if err := cmd.Start(); err != nil {
+	release, err := startTransfer(cmd)
+	if err != nil {
 		if ctx.Err() != nil {
 			return false, ctx.Err()
 		}
 		return false, it.recordIssue(toolFailure{"START", "无法启动 yt-dlp，请检查工具目录及执行权限", false}, -1)
 	}
+	defer release()
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 	start := time.Now()
@@ -259,7 +261,8 @@ func (s *Service) transfer(ctx context.Context, t *Task, i int, cmd *exec.Cmd) (
 			}
 		}
 		if err != nil {
-			_ = cmd.Process.Kill()
+			// 进度无法落盘时也必须走平台的整组取消逻辑。
+			_ = cmd.Cancel()
 			<-done
 			return false, err
 		}

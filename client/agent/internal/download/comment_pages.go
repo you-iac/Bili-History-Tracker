@@ -91,8 +91,13 @@ func (s *Service) readMainPage(ctx context.Context, q url.Values, cookie string,
 	return page, nil
 }
 
-// 楼层计数滞后时只标记该楼覆盖不全。失败尝试不能把尚未保存的回复记入已读集合。
-func (s *Service) replies(ctx context.Context, cookie string, k bilibili.Keys, aid string, owner int64, root thread, all bool, save func([]Record) error) error {
+// 同轮按已见的最大计数判断完整性，后续页漏报总数不能使未取齐的楼层提前结束。
+type replyProgress struct {
+	thread
+	done bool
+}
+
+func (s *Service) replies(ctx context.Context, cookie string, k bilibili.Keys, aid string, owner int64, root thread, all bool, save func([]Record, *replyProgress) error) error {
 	ids := map[int64]bool{}
 	for n := 1; n <= 100000; n++ {
 		q := url.Values{"oid": {aid}, "type": {"1"}, "root": {root.ID}, "pn": {strconv.Itoa(n)}, "ps": {"20"}}
@@ -126,10 +131,12 @@ func (s *Service) replies(ctx context.Context, cookie string, k bilibili.Keys, a
 		if err != nil {
 			return err
 		}
-		if err := save(batch); err != nil {
+		root.Replies = max(root.Replies, count)
+		done := !all || int64(len(ids)) >= root.Replies
+		if err := save(batch, &replyProgress{root, done}); err != nil {
 			return err
 		}
-		if !all || int64(len(ids)) >= max(root.Replies, count) {
+		if done {
 			return nil
 		}
 	}

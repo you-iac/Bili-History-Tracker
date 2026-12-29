@@ -124,14 +124,11 @@ func (s *Service) collect(ctx context.Context, t *Task, i int, cookie string, k 
 	if e = db.QueryRow("SELECT count(*),count(*) FILTER (WHERE root='0') FROM records WHERE scope=? AND seen=?", scope, t.ID).Scan(&it.Count, &it.Roots); e != nil {
 		return e
 	}
-	save := func(rows []Record) error {
+	save := func(rows []Record, replies *replyProgress) error {
 		if e := guard(); e != nil {
 			return e
 		}
-		if e := mergeBatch(db, t.ID, scope, rows, it); e != nil {
-			return e
-		}
-		return s.progress(t, i)
+		return mergeBatch(db, t.ID, scope, rows, it, replies)
 	}
 	if it.Page == 0 {
 		e = s.comments(ctx, t, i, cookie, k, db, save)
@@ -147,7 +144,7 @@ func (s *Service) collect(ctx context.Context, t *Task, i int, cookie string, k 
 			if err != nil {
 				return err
 			}
-			if e = save(rows); e != nil {
+			if e = save(rows, nil); e != nil {
 				return e
 			}
 			it.Segments = n
