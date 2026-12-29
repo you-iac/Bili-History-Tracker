@@ -333,6 +333,21 @@ func (s *Service) archive(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	threads := q.Get("threads") == "1" && (kind == "comments" || kind == "replies")
 	path := filepath.Join(a.Dir, "content.db")
+	if kind == "danmaku" {
+		if _, ok := m.Parts[key]; !ok {
+			fail(w, invalid)
+			return
+		}
+		if q.Get("window") == "1" {
+			page, err := readPlaybackWindow(r.Context(), path, key, q)
+			if err != nil {
+				fail(w, invalid)
+				return
+			}
+			send(w, page)
+			return
+		}
+	}
 	if _, e = os.Stat(path); os.IsNotExist(e) {
 		if threads {
 			send(w, threadPage{Items: []localRecord{}})
@@ -376,10 +391,6 @@ func (s *Service) archive(w http.ResponseWriter, r *http.Request) {
 	order := "rowid"
 	limit := 50
 	if kind == "danmaku" {
-		if _, ok := m.Parts[key]; !ok {
-			fail(w, invalid)
-			return
-		}
 		start, _ := strconv.ParseInt(q.Get("start"), 10, 64)
 		where += " AND ms>=? AND ms<?"
 		args = []any{key, start, start + 60000}
@@ -407,7 +418,7 @@ func (s *Service) archive(w http.ResponseWriter, r *http.Request) {
 	case "visible":
 		where += " AND visible=1"
 	case "new":
-		where += " AND id IN (SELECT id FROM change_events WHERE kind='新增' AND scope=? AND run=(SELECT run FROM sync_runs WHERE scope=? ORDER BY rowid DESC LIMIT 1))"
+		where += newRecordFilter
 		args = append(args, args[0], args[0])
 	}
 	if threads {

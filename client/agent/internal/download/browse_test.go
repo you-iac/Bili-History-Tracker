@@ -147,6 +147,114 @@ func TestLocalVideoBrowse(t *testing.T) {
 	}
 }
 
+func TestDanmakuPlaybackWindow(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), testBV)
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	m := Manifest{Version: 1, BV: testBV, Aid: 1, Parts: map[string]Part{"8": {CID: 8, Page: 1, Duration: 122}}, Updated: map[string]int64{}}
+	if err := publish(dir, "manifest.json", m); err != nil {
+		t.Fatal(err)
+	}
+	s := &Service{state: State{Archives: map[string]Archive{testBV: {testBV, "弹幕", dir, 1}}}}
+	mux := http.NewServeMux()
+	s.Routes(mux)
+	get := func(query string, dst any) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest("GET", "/api/archives/"+testBV+"/danmaku/8?"+query, nil))
+		if dst == nil {
+			if w.Code != 400 {
+				t.Fatal(query, w.Code)
+			}
+			return
+		}
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), dst) != nil {
+			t.Fatal(query, w.Code, w.Body.Len())
+		}
+	}
+	var page struct {
+		Items []struct {
+			ID, Text string
+			MS       int64
+		}
+		More, HasFull bool
+	}
+	const query = "window=1&start=60000"
+	get(query+"&filter=visible", &page)
+	if page.HasFull || page.Items == nil || page.More {
+		t.Fatal(page)
+	}
+	for _, start := range []string{"-1", "x", "9223372036854775807"} {
+		get("window=1&start="+start, nil)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "content.db")); !os.IsNotExist(err) {
+		t.Fatal("只读回放不应创建内容库", err)
+	}
+	db, err := dbAt(filepath.Join(dir, "content.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err = db.Exec(schema); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(`WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<5007)
+INSERT INTO records(scope,id,root,ms,likes,data,first,last,seen)
+SELECT '8',CAST(9007199254740992+n AS TEXT),'',60000,0,json_object('ID',CAST(9007199254740992+n AS TEXT),'MS',60000,'Text','同一毫秒'),1,1,'one' FROM seq`); err != nil {
+		t.Fatal(err)
+	}
+	if err = merge(db, "one", "8", []Record{{ID: "1", MS: 52999}, {ID: "2", MS: 53000}, {ID: "3", MS: 119999}, {ID: "4", MS: 120000}}); err != nil {
+		t.Fatal(err)
+	}
+	get(query+"&filter=visible", &page)
+	if page.HasFull || len(page.Items) != 0 {
+		t.Fatal(page.HasFull, len(page.Items))
+	}
+	if err = finish(db, "one", "8", "account", true); err != nil {
+		t.Fatal(err)
+	}
+	var old []localRecord
+	get("start=60000", &old)
+	if len(old) != 5000 || old[0].MS != 60000 {
+		t.Fatal("原数组接口不兼容", len(old))
+	}
+	cursor := ""
+	ids := []string{}
+	for {
+		get(query+"&filter=visible"+cursor, &page)
+		if !page.HasFull || len(page.Items) == 0 || len(page.Items) > 1000 {
+			t.Fatal(page.HasFull, len(page.Items))
+		}
+		for _, item := range page.Items {
+			ids = append(ids, item.ID)
+		}
+		if !page.More {
+			break
+		}
+		if len(ids) > 5009 {
+			t.Fatal("游标没有前进")
+		}
+		last := page.Items[len(page.Items)-1]
+		cursor = fmt.Sprintf("&after_ms=%d&after_id=%s", last.MS, last.ID)
+	}
+	if len(ids) != 5009 || ids[0] != "2" || ids[len(ids)-1] != "3" {
+		t.Fatal("窗口边界", len(ids))
+	}
+	for i, id := range ids[1 : len(ids)-1] {
+		if id != fmt.Sprint(int64(9007199254740993)+int64(i)) {
+			t.Fatal(i, id)
+		}
+	}
+	get(query+"&filter=new", &page)
+	if len(page.Items) != 2 || page.Items[0].ID != "2" || page.Items[1].ID != "3" {
+		t.Fatal("新增弹幕", len(page.Items))
+	}
+	for _, bad := range []string{"&after_ms=61000", "&after_id=5", "&after_ms=x&after_id=5", "&after_ms=120000&after_id=3"} {
+		get(query+bad, nil)
+	}
+}
+
 func TestArchivePlaybackAvailability(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), testBV)
 	if err := os.Mkdir(dir, 0700); err != nil {

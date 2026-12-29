@@ -1,4 +1,4 @@
-// 本地视频和 UP 投稿页只读取已登记的归档。按当前页检查媒体、读取卡片和楼中楼预览。
+// 本地视频和 UP 投稿页只读取已登记的归档。核对媒体，读取卡片、楼中楼和弹幕播放窗口。
 // 协议与旧客户端兼容，见 docs/client-local-download.md。
 package download
 
@@ -7,7 +7,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"maps"
+	"math"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -158,6 +160,80 @@ type localRecord struct {
 	First, Last, Since, Prev int64
 	LocalReplies             int           `json:",omitempty"`
 	Preview                  []localRecord `json:",omitempty"`
+}
+
+const newRecordFilter = " AND id IN (SELECT id FROM change_events WHERE kind='新增' AND scope=? AND run=(SELECT run FROM sync_runs WHERE scope=? ORDER BY rowid DESC LIMIT 1))"
+
+// 播放器只需要绘制字段。保留 ID 的十进制字符串用于同毫秒内的稳定续读。
+type playbackBullet struct {
+	ID, Text, Status string
+	MS, Mode, Color  int64
+}
+
+type playbackWindow struct {
+	Items         []playbackBullet
+	More, HasFull bool
+}
+
+// 按一分钟加载，额外返回前一段仍可能在屏幕上的七秒。游标严格晚于上一页末项，
+// 避免并发增量写入改变 OFFSET。无内容库时也返回与正常查询相同的对象结构。
+func readPlaybackWindow(ctx context.Context, path, cid string, q url.Values) (playbackWindow, error) {
+	page := playbackWindow{Items: []playbackBullet{}}
+	start, err := strconv.ParseInt(q.Get("start"), 10, 64)
+	if err != nil || start < 0 || start > math.MaxInt64-60000 {
+		return page, invalid
+	}
+	from, end := max(int64(0), start-7000), start+60000
+	where := "scope=? AND ms>=? AND ms<?"
+	args := []any{cid, from, end}
+	if q.Has("after_ms") || q.Has("after_id") {
+		ms, err := strconv.ParseInt(q.Get("after_ms"), 10, 64)
+		id := q.Get("after_id")
+		if err != nil || ms < from || ms >= end || id == "" {
+			return page, invalid
+		}
+		where += " AND (ms,id)>(?,?)"
+		args = append(args, ms, id)
+	}
+	switch q.Get("filter") {
+	case "", "all":
+	case "visible":
+		where += " AND visible=1"
+	case "new":
+		where += newRecordFilter
+		args = append(args, cid, cid)
+	default:
+		return page, invalid
+	}
+	if _, err = os.Stat(path); os.IsNotExist(err) {
+		return page, nil
+	} else if err != nil {
+		return page, err
+	}
+	db, err := dbAt(path)
+	if err != nil {
+		return page, err
+	}
+	defer db.Close()
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return page, err
+	}
+	defer tx.Rollback()
+	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sync_runs WHERE scope=? AND complete=1)", cid).Scan(&page.HasFull); err != nil {
+		return page, err
+	}
+	const limit = 1000
+	items, err := readRecords(ctx, tx, where+" ORDER BY ms,id LIMIT ?", append(args, limit+1)...)
+	if err != nil {
+		return page, err
+	}
+	page.More = len(items) > limit
+	page.Items = make([]playbackBullet, 0, min(len(items), limit))
+	for _, r := range items[:min(len(items), limit)] {
+		page.Items = append(page.Items, playbackBullet{r.ID, r.Text, r.Status, r.MS, r.Mode, r.Color})
+	}
+	return page, tx.Commit()
 }
 
 type threadPage struct {

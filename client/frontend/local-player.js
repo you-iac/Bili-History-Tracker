@@ -61,6 +61,37 @@ function captions({api,base,cid,tracks,host,side,video,playable}){
   return ()=>{version++;if(layer)layer.mode='disabled';};
 }
 
+// 只在当前分钟、分 P 和筛选仍有效时继续取下一页。ID 全程使用字符串。
+export async function readBulletWindow(api,path,start,filter,current){
+  const query=new URLSearchParams({window:'1',start:String(start),filter});
+  const items=[];
+  for(;;){
+    const page=await api(path+'?'+query);
+    if(!current())return null;
+    const prev=items.at(-1),first=page.Items[0];
+    if(prev&&(!first||first.MS<prev.MS||first.MS===prev.MS&&first.ID<=prev.ID)){
+      throw Error('弹幕分页未向前推进');
+    }
+    items.push(...page.Items);
+    if(!page.More)return {items,hasFull:page.HasFull};
+    const last=items.at(-1);
+    if(!last?.ID)throw Error('弹幕分页缺少标识');
+    query.set('after_ms',String(last.MS));
+    query.set('after_id',last.ID);
+  }
+}
+
+// 每帧只检查仍可能在画面内的弹幕，跳转和倒放时也从时间轴重新定位。
+export function bulletStart(items,ms){
+  let left=0,right=items.length;
+  while(left<right){
+    const mid=Math.floor((left+right)/2);
+    if(items[mid].MS<ms)left=mid+1;
+    else right=mid;
+  }
+  return left;
+}
+
 export function mountPlayer({api,base,cid,part,unavailable=false,host,side,tracks=[]}) {
   host.innerHTML=`
     <div class="lv-screen"><video controls playsinline preload="metadata"></video><canvas aria-hidden="true"></canvas></div>
@@ -83,7 +114,7 @@ export function mountPlayer({api,base,cid,part,unavailable=false,host,side,track
   const [opacity,size,density]=host.querySelectorAll('input[type=range]');
   const lines=side.querySelector('.lv-lines'),count=side.querySelector('small'),stamp=side.querySelector('.lv-minute span');
   const [prev,next]=side.querySelectorAll('button'),full=host.querySelector('button');
-  let minute=-1,rows=[],serial=0,frame=0,closed=false;
+  let minute=-1,rows=[],serial=0,frame=0,closed=false,pager=null;
   const start=()=>Math.min(maxMinute,Math.floor(video.currentTime/60));
   const maxMinute=Math.max(0,Math.ceil(part.Duration/60)-1);
 
@@ -98,8 +129,9 @@ export function mountPlayer({api,base,cid,part,unavailable=false,host,side,track
     context.lineWidth=3;
     context.lineJoin='round';
     let line=0;
-    for(const item of rows){
-      const elapsed=video.currentTime-item.MS/1000;
+    const now=video.currentTime;
+    for(let i=bulletStart(rows,now*1000-7000);i<rows.length;i++){
+      const item=rows[i],elapsed=now-item.MS/1000;
       if(elapsed<0)break;
       if(elapsed>7)continue;
       const width=context.measureText(item.Text).width;
@@ -119,21 +151,12 @@ export function mountPlayer({api,base,cid,part,unavailable=false,host,side,track
     if(part.File)video.currentTime=n*60;
     void read(n);
   }
-  async function read(n){
-    if(n===minute||closed)return;
-    minute=n;
-    const id=++serial;
-    const url=base+'/danmaku/'+cid+'?filter='+filter.value+'&start=';
-    stamp.textContent=duration(n*60)+' – '+duration(Math.min((n+1)*60,part.Duration));
-    prev.disabled=n===0;next.disabled=n>=maxMinute;
-    lines.textContent='正在读取…';count.textContent='';rows=[];draw();
-    try{
-      const data=await Promise.all((n?[n-1,n]:[n]).map(i=>api(url+i*60000)));
-      if(closed||id!==serial)return;
-      rows=data.flat();
-      const current=data.at(-1),fragment=document.createDocumentFragment();
-      count.textContent='本分钟 '+current.length+' 条';
-      for(const r of current){
+  function showLines(current){
+    const perPage=200,pages=Math.ceil(current.length/perPage);
+    let offset=0;
+    function render(){
+      const fragment=document.createDocumentFragment();
+      for(const r of current.slice(offset,offset+perPage)){
         const b=document.createElement('button'),at=document.createElement('time');
         b.type='button';at.textContent=duration(r.MS/1000);
         b.append(at,r.Text+(r.Status==='正常'?'':' · '+r.Status));
@@ -142,7 +165,45 @@ export function mountPlayer({api,base,cid,part,unavailable=false,host,side,track
         fragment.append(b);
       }
       lines.replaceChildren(fragment);
-      if(!current.length)lines.textContent='当前分钟没有本地弹幕';
+      lines.scrollTop=0;
+      if(pager){
+        pager.querySelector('span').textContent=(offset/perPage+1)+' / '+pages;
+        pager.firstElementChild.disabled=offset===0;
+        pager.lastElementChild.disabled=offset+perPage>=current.length;
+      }
+    }
+    if(pages>1){
+      pager=document.createElement('div');
+      pager.className='lv-minute';
+      pager.innerHTML='<button type="button">上一页</button><span></span><button type="button">下一页</button>';
+      pager.firstElementChild.onclick=()=>{offset-=perPage;render();};
+      pager.lastElementChild.onclick=()=>{offset+=perPage;render();};
+      lines.after(pager);
+    }
+    render();
+  }
+
+  async function read(n){
+    if(n===minute||closed)return;
+    minute=n;
+    const id=++serial;
+    const startMS=n*60000;
+    pager?.remove();pager=null;
+    stamp.textContent=duration(n*60)+' – '+duration(Math.min((n+1)*60,part.Duration));
+    prev.disabled=n===0;next.disabled=n>=maxMinute;
+    lines.textContent='正在读取…';count.textContent='';rows=[];draw();
+    try{
+      const result=await readBulletWindow(api,base+'/danmaku/'+cid,startMS,filter.value,()=>!closed&&id===serial);
+      if(!result||closed||id!==serial)return;
+      if(filter.value==='visible'&&!result.hasFull){
+        lines.textContent='此分 P 暂无完整核对记录';
+        return;
+      }
+      rows=result.items;
+      const current=rows.slice(bulletStart(rows,startMS));
+      count.textContent='本分钟 '+current.length+' 条';
+      if(current.length)showLines(current);
+      else lines.textContent='当前分钟没有本地弹幕';
       draw();
     }catch(e){
       if(id===serial&&!closed){
