@@ -20,6 +20,6 @@
 
 使用原生 HTML/CSS/JavaScript，界面代码无第三方脚本/样式依赖；图片直连白名单B站CDN。[assets.go](assets.go) 通过 `go:embed` 将资源编入 Agent；修改资源后重新运行或构建 Go 程序。在 `client/` 执行 `npm run lint` 和 `npm test` 检查前端，无需安装依赖；已安装 pnpm 时也可使用 `pnpm lint`、`pnpm test`。
 
-当前库关注自动提交并由Agent后台重试，公开搜索本身不提交，取消不全局停采；扫描结果可逐项关注，UP 可在详情直接扫描并查看未关注投稿。下载、评论/弹幕和完整数据管理仍待实现，规划见 [共同需求](../README.md#页面与操作) 和 [协作设计](../../docs/client-server-architecture.md)。
+当前库关注自动提交并由Agent后台重试，公开搜索本身不提交，取消不全局停采；扫描结果可逐项关注，UP 可在详情直接扫描并查看未关注投稿。[下载页](downloads.js)负责详情入队、设置和队列操作。[本地视频](local-videos.js)负责封面列表、独立回放与楼中楼，[播放器](local-player.js)按分 P 加载本地媒体及弹幕。路由和请求覆盖见[回归测试](local-videos.test.mjs)，见[设计与限制](../../docs/client-local-download.md)。完整数据管理仍待实现，规划见 [共同需求](../README.md#页面与操作) 和 [协作设计](../../docs/client-server-architecture.md)。
 
 规划提供“数据管理”：档案与占用、分类清理、导入导出、备份恢复；未来展示用户自选云盘的连接、自动计划、进度、历史版本和恢复控制。敏感凭据与媒体默认不随档案备份，恢复先预览，见 [数据管理设计](../../docs/client-data-management.md)。已提供目录迁移和占用查看，完整档案、备份和云盘页面尚未实现。

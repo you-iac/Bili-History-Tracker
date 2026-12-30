@@ -194,11 +194,35 @@ func (c *Client) get(ctx context.Context, route string, query url.Values, cookie
 	return c.getWith(ctx, c.http, route, query, cookie, uid, target)
 }
 
+// RequestTimes 只统计一次串行解析中的限流等待和 HTTP 读取，不采集请求内容。
+type RequestTimes struct {
+	Wait, HTTP time.Duration
+	Requests   int
+}
+
+type timesKey struct{}
+
+// MeasureRequests 在调用方的串行请求上下文中累加耗时，不能跨并发请求共享同一个记录。
+func MeasureRequests(ctx context.Context, times *RequestTimes) context.Context {
+	return context.WithValue(ctx, timesKey{}, times)
+}
+
 func (c *Client) getWith(ctx context.Context, client *http.Client, route string, query url.Values, cookie, uid string, target any) error {
-	if err := c.waitRequest(ctx); err != nil {
+	stats, _ := ctx.Value(timesKey{}).(*RequestTimes)
+	start := time.Now()
+	err := c.waitRequest(ctx)
+	if stats != nil {
+		stats.Wait += time.Since(start)
+	}
+	if err != nil {
 		return err
 	}
-	err := c.getWithRaw(ctx, client, route, query, cookie, uid, target)
+	start = time.Now()
+	err = c.getWithRaw(ctx, client, route, query, cookie, uid, target)
+	if stats != nil {
+		stats.HTTP += time.Since(start)
+		stats.Requests++
+	}
 	c.recordThrottle(err)
 	return err
 }
@@ -229,7 +253,7 @@ func (c *Client) getWithRaw(ctx context.Context, client *http.Client, route stri
 	if resp.StatusCode == 429 {
 		wait := 3 * time.Second
 		if n, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && n > 0 {
-			wait = min(time.Duration(n)*time.Second, 30*time.Second)
+			wait = time.Duration(min(n, 86400)) * time.Second
 		}
 		return &Error{Code: "rate_limited", Message: "B站请求过于频繁，稍后可继续扫描。", RetryAfter: wait}
 	}

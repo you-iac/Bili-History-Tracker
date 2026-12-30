@@ -2,15 +2,89 @@
 package httpapi
 
 import (
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"mime"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"bili-history-tracker/client/agent/internal/download"
 )
+
+// 从本机重扫登记成品，不创建下载任务。两个列表只返回当前页仍有媒体的 BV。
+func TestCreatorVideoDownloads(t *testing.T) {
+	h := setupWithPlatform(t, uploadsBrowserPlatform{published: time.Now().Unix()})
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err := h.service.Configure(t.Context(), "SESSDATA=test-only")
+	must(err)
+	must(h.service.Start("123", false))
+	for deadline := time.Now().Add(3 * time.Second); h.service.Result(0, 1).Job.State == "running" && time.Now().Before(deadline); {
+		time.Sleep(time.Millisecond)
+	}
+	videos := h.service.Result(0, 40).Videos
+	if len(videos) < 26 {
+		t.Fatal("需要三页投稿", len(videos))
+	}
+	_, err = h.s.library.Add("video", videos[0].ID)
+	must(err)
+	_, err = h.s.library.RememberDiscovery(videos[0].ID, "123", videos[0])
+	must(err)
+	dir, root := t.TempDir(), t.TempDir()
+	write := func(path string, obj any) {
+		t.Helper()
+		raw, err := json.Marshal(obj)
+		must(err)
+		must(os.WriteFile(path, raw, 0600))
+	}
+	write(filepath.Join(dir, "config.json"), map[string]any{"downloads": map[string]string{"root": root}})
+	d, err := download.New(func() string { return dir }, h.service.DownloadCookie, nil)
+	must(err)
+	h.s.Downloads(d)
+	for _, i := range []int{0, 1, 2, 25} {
+		id := videos[i].ID
+		folder := filepath.Join(root, id)
+		must(os.Mkdir(folder, 0700))
+		part := download.Part{CID: 8, Page: 1}
+		if i != 2 { // 第三条只保存评论和弹幕。
+			b := []byte("video")
+			part.File, part.Size, part.Hash = "video.mp4", int64(len(b)), fmt.Sprintf("%x", sha256.Sum256(b))
+			must(os.WriteFile(filepath.Join(folder, part.File), b, 0600))
+		}
+		write(filepath.Join(folder, "metadata.json"), download.Info{Bvid: id, Aid: 1})
+		write(filepath.Join(folder, "manifest.json"), download.Manifest{Version: 1, BV: id, Aid: 1, Parts: map[string]download.Part{"8": part}, Updated: map[string]int64{"评论": 10, "弹幕8": 10}})
+	}
+	if w := h.call("POST", "/api/archives/scan", "{}"); w.Code != 200 {
+		t.Fatal(w.Body.String())
+	}
+	check := func(query string, want ...string) {
+		t.Helper()
+		w := h.call("GET", "/api/creator-videos/123?sort=published&limit=12&scope="+query, "")
+		var result struct{ Downloaded []string }
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &result) != nil || !slices.Equal(result.Downloaded, want) || strings.Contains(w.Body.String(), "video.mp4") {
+			t.Fatalf("%s: status=%d downloaded=%v want=%v", query, w.Code, result.Downloaded, want)
+		}
+	}
+	check("followed", videos[0].ID)
+	check("discovered", videos[1].ID)
+	check("discovered&page=3", videos[25].ID)
+	must(os.Remove(filepath.Join(root, videos[0].ID, "video.mp4")))
+	must(os.Truncate(filepath.Join(root, videos[1].ID, "video.mp4"), 1))
+	check("followed")
+	check("discovered")
+}
 
 func TestCreatorVideoCatalogDoesNotStartScanAndIsolatesCreator(t *testing.T) {
 	h := setup(t)
