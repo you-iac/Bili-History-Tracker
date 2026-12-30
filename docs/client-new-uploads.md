@@ -16,7 +16,7 @@
 
 UP 资料复用关注库的 `displayFollow/followItem`，前端行复用 [cards.js](../client/frontend/cards.js) 的 `renderEntityRow/createEntityMedia`，并与 UP/视频库共用 [图片模块](../client/frontend/images.js)。已有图片地址直接加载，缺头像或封面时对可见目标按需解析，最多 4 个并发；失败显示统一占位，图片查询不自动关注。主列表和展开 API 本身只读本地数据，图片解析是独立的按需资料请求。本次分组不增加数据库结构版本。
 
-首次自动生成活动数据目录中的 `config/client.json`：
+活动数据目录的 `config.json` 包括以下后台配置字段，首次升级保留 `config/client.json` 原件。
 
 ```json
 {
@@ -31,7 +31,7 @@ UP 资料复用关注库的 `displayFollow/followItem`，前端行复用 [cards.
 }
 ```
 
-这是当前支持的完整文件格式，必须保留全部字段；字段范围见 [正式 Schema](../client/agent/internal/library/background.schema.json)。网页“文件配置”显示实际路径，可读取认证接口 `GET /api/new-uploads/schema`。外部编辑在下一次后台唤醒及每个投稿页之前校验；非法、重复键或被删除的配置暂停新投稿，不覆盖用户文件，重启也不会重新生成已经使用后删除的文件。改回有效配置后继续。当前互动设置仍保存在原位置，尚未迁入这个文件，因此不要直接使用后文完整方案的草案替换当前配置。
+编辑时保留以上字段和现有的 [downloads 下载规则](client-local-download.md#直接编辑配置)、`_help` 与自定义 `_comment`。字段范围见 [正式 Schema](../client/agent/internal/library/background.schema.json)。网页“文件配置”显示实际路径，可读取认证接口 `GET /api/new-uploads/schema`。外部编辑在下一次后台唤醒及每个投稿页之前校验；非法、重复键或被删除的配置暂停新投稿，不覆盖用户文件，重启也不会重新生成已经使用后删除的文件。改回有效配置后继续。当前互动设置仍保存在原位置，尚未迁入这个文件，因此不要直接使用后文完整方案的草案替换当前配置。
 
 共用调度入口为 [RunBackground](../client/agent/internal/library/background.go)，历史和投稿各有一个执行槽，平台请求由 [共享节流](../client/agent/internal/bilibili/throttle.go) 控制。实际投稿分页通过 [scanner.UploadPage](../client/agent/internal/scanner/uploads.go)，不替换手动扫描任务；[RunUploadsRound](../client/agent/internal/library/uploads.go)把初次断点、最近尝试、成功页、完整检查、失败退避和公平顺序保存到同一个数据库。每轮从首页记录平台返回的总数，随断点保存在 SQLite（schema 3）；后续页及最后的首页复核都要与之相符。同时复核首页指纹。发现总数或首页变化时保留已写入页和旧来源，从首页重查，不更新完整覆盖。升级自 schema 2 时只重置缺少总数的未完成断点，不清缓存。平台分页不是原子快照；总数和首页未变也不能排除后续页发生等量增删。
 
@@ -194,7 +194,7 @@ UP 资料复用关注库的 `displayFollow/followItem`，前端行复用 [cards.
 
 ### 目录与唯一配置来源
 
-非敏感配置使用活动数据目录下的 `config/client.json`。Markdown 负责解释字段、业务口径和常见操作；JSON Schema 用于机器校验和编辑器提示。TXT 可作为未来 UID 导入格式，导入后归一为结构化名单，不建立三份同时生效、互相覆盖的配置。
+非敏感配置使用活动数据目录下的 `config.json`。Markdown 负责解释字段、业务口径和常见操作；JSON Schema 用于机器校验和编辑器提示。TXT 可作为未来 UID 导入格式，导入后归一为结构化名单，不建立三份同时生效、互相覆盖的配置。
 
 运行中持续变化的上次检查时间、分页和候选不写进该文件；这些仍在 SQLite。Cookie 沿用现有受保护存储，不混入可分享的 JSON。
 
@@ -256,7 +256,7 @@ UID 使用字符串，避免工具把标识当作浮点数。时间字段在名�
 
 原子保存使用同目录临时文件和替换；配置服务返回内容修订号，网页/AI 提交时带预期修订号。并发修改返回冲突和最新修订，不用旧内容覆盖新配置。文件编辑不完整或语义无效时不生效、保留用户文件并显示字段错误，暂停受影响的自动工作；仅有旧有效配置可用于展示和恢复，不能把无效文件当作“恢复默认并继续自动操作”。
 
-数据目录切换增加对已知 `config/client.json` 的复制与校验，和数据库快照在同一切换流程发布。失败保留原活动目录，配置重载不得误从旧目录读回。此处需要复用 [目录迁移](../client/agent/internal/localstate/directory.go)，不通过配置允许任意文件操作。
+数据目录切换增加对已知 `config.json` 的复制与校验，和数据库快照在同一切换流程发布。失败保留原活动目录，配置重载不得误从旧目录读回。此处需要复用 [目录迁移](../client/agent/internal/localstate/directory.go)，不通过配置允许任意文件操作。
 
 ### 后续 AI 的使用方式
 

@@ -3,15 +3,16 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light"><meta name="description" content="在本机管理关注，查看服务器公开资料，发现与整理投稿。">
 <title>Bili History Tracker · 个人工作台</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/app.css"><link rel="stylesheet" href="/catalog.css"><script type="module" src="/app.js"></script>
-</head>
+<link rel="stylesheet" href="/downloads.css"><link rel="stylesheet" href="/local-videos.css"></head>
 <body>
 <aside id="sidebar" class="sidebar" aria-label="主导航">
 <a class="brand" href="#overview"><span class="brand-icon">b<span>·</span></span><span>Bili History<strong>个人工作台</strong></span></a>
 <p class="nav-label">工作空间</p><nav class="nav-links">
 <a href="#overview" data-view="overview"><span class="nav-icon" aria-hidden="true">◫</span>信息总览</a>
 <a href="#creators" data-view="creators"><span class="nav-icon" aria-hidden="true">◎</span>UP 主库<span id="creator-library-count" class="nav-count">0</span></a>
-<a href="#videos" data-view="videos"><span class="nav-icon" aria-hidden="true">▷</span>视频库<span id="video-library-count" class="nav-count">0</span></a></nav>
-<p class="nav-label">工具与偏好</p><nav class="nav-links"><a href="#new-uploads" data-view="new-uploads"><span class="nav-icon" aria-hidden="true">✦</span>新投稿</a><a href="#discovery" data-view="discovery"><span class="nav-icon" aria-hidden="true">⌕</span>投稿发现<span id="scan-nav-badge" class="nav-task" hidden>进行中</span></a><a href="#history" data-view="history"><span class="nav-icon" aria-hidden="true">◷</span>观看历史</a><a href="#settings" data-view="settings"><span class="nav-icon" aria-hidden="true">⚙</span>设置</a></nav>
+<a href="#videos" data-view="videos"><span class="nav-icon" aria-hidden="true">▷</span>视频库<span id="video-library-count" class="nav-count">0</span></a>
+<a href="#local" data-view="local"><span class="nav-icon" aria-hidden="true">▣</span>本地视频</a></nav>
+<p class="nav-label">工具与偏好</p><nav class="nav-links"><a href="#new-uploads" data-view="new-uploads"><span class="nav-icon" aria-hidden="true">✦</span>新投稿</a><a href="#discovery" data-view="discovery"><span class="nav-icon" aria-hidden="true">⌕</span>投稿发现<span id="scan-nav-badge" class="nav-task" hidden>进行中</span></a><a href="#downloads" data-view="downloads"><span class="nav-icon" aria-hidden="true">⇩</span>下载</a><a href="#history" data-view="history"><span class="nav-icon" aria-hidden="true">◷</span>观看历史</a><a href="#settings" data-view="settings"><span class="nav-icon" aria-hidden="true">⚙</span>设置</a></nav>
 <div class="sidebar-footer"><span class="privacy-mark" aria-hidden="true">◇</span><div><strong><span class="dot"></span>本地工作空间</strong><p>关注 · Cookie · 扫描记录</p></div></div></aside>
 <button id="sidebar-backdrop" class="sidebar-backdrop" aria-label="关闭导航" hidden></button>
 <div class="app-shell">
@@ -52,7 +53,8 @@
 <div id="history-loading" class="loading-strip" role="status" hidden>正在读取本地历史…</div><div id="history-rows" class="entity-grid watch-history-rows" data-kind="video" aria-live="polite"></div>
 <div class="results-footer"><span id="history-page"></span><div><button id="history-previous" class="button secondary small" type="button" disabled>上一页</button><button id="history-next" class="button secondary small" type="button" disabled>下一页</button></div></div>
 </section>
-<section id="settings-panel" data-page="settings" hidden aria-label="设置"><div class="settings-grid"><section class="card settings-card"><div class="panel-heading"><div><span class="section-kicker">AUTO FOLLOW</span><h2>互动自动关注</h2></div><span id="interactions-badge" class="badge muted">未开启</span></div><p class="card-description">后台按频率检查最近 30 天历史里的点赞、投币、收藏；有互动且未关注的视频会自动加入本地关注并提交服务器。</p><form id="interactions-form"><div class="interaction-sources"><label><input id="interactions-enabled" type="checkbox"> 开启自动关注</label><label><input id="interactions-like" type="checkbox" checked> 点赞</label><label><input id="interactions-coin" type="checkbox" checked> 投币</label><label><input id="interactions-favorite" type="checkbox" checked> 收藏</label></div><div class="interaction-options"><label>检查频率<select id="interactions-interval"><option value="30">30 分钟</option><option value="60" selected>1 小时</option><option value="360">6 小时</option></select></label><label>每轮上限<input id="interactions-max" type="number" min="1" max="50" value="20"></label><button id="interactions-save" class="button primary" type="submit">保存</button><button id="interactions-run" class="button secondary" type="button">立即执行一轮</button></div></form></section>
+<section id="settings-panel" data-page="settings" hidden aria-label="设置">
+<section class="card dl-preferences"><div><h2>下载设置</h2><p>设置默认保存内容、画质、评论范围和目录。</p></div><button class="button secondary" data-download-settings>编辑下载设置</button></section><div class="settings-grid"><section class="card settings-card"><div class="panel-heading"><div><span class="section-kicker">AUTO FOLLOW</span><h2>互动自动关注</h2></div><span id="interactions-badge" class="badge muted">未开启</span></div><p class="card-description">后台按频率检查最近 30 天历史里的点赞、投币、收藏；有互动且未关注的视频会自动加入本地关注并提交服务器。</p><form id="interactions-form"><div class="interaction-sources"><label><input id="interactions-enabled" type="checkbox"> 开启自动关注</label><label><input id="interactions-like" type="checkbox" checked> 点赞</label><label><input id="interactions-coin" type="checkbox" checked> 投币</label><label><input id="interactions-favorite" type="checkbox" checked> 收藏</label></div><div class="interaction-options"><label>检查频率<select id="interactions-interval"><option value="30">30 分钟</option><option value="60" selected>1 小时</option><option value="360">6 小时</option></select></label><label>每轮上限<input id="interactions-max" type="number" min="1" max="50" value="20"></label><button id="interactions-save" class="button primary" type="submit">保存</button><button id="interactions-run" class="button secondary" type="button">立即执行一轮</button></div></form></section>
 <section class="card settings-card"><div class="panel-heading"><div><span class="section-kicker">CONNECTION</span><h2>服务器连接</h2></div><span class="setting-icon">↔</span></div><p class="card-description">连接服务器的公共接口，默认端口为 8181。SSH 隧道地址也可以使用。</p><form id="server-form"><label for="server-url">服务器基地址</label><input id="server-url" type="url" placeholder="http://127.0.0.1:8181" autocomplete="off"><p id="server-note" class="field-note">未配置服务器，本地关注仍可保存。</p><div class="form-actions"><button class="button primary" type="submit" disabled>保存连接</button><button id="test-server" class="button secondary" type="button" disabled>测试连接</button></div></form><div class="setting-note">关注会自动提交；暂未确认的目标将在连接恢复后重试。</div></section>
 <section class="card settings-card"><div class="panel-heading"><div><span class="section-kicker">STORAGE</span><h2>工作目录</h2></div><span class="setting-icon">▣</span></div><p class="card-description">集中保存关注、服务器配置、扫描状态和受保护 Cookie。</p><form id="directory-form"><label for="data-directory">本机数据目录（绝对路径）</label><input id="data-directory" autocomplete="off" spellcheck="false" placeholder="例如 D:\BiliTracker\data"><p class="field-note">当前目录：<span id="directory-current">读取中…</span><br>状态文件占用：<span id="directory-bytes">—</span></p><div class="form-actions"><button id="save-directory" class="button primary" type="submit" disabled>保存并迁移数据</button></div></form><div class="setting-note">新目录必须为空。切换会复制现有数据，保留原目录备份，立即生效并在重启后保留。</div></section></div>
 <section class="card settings-card account-card"><div class="panel-heading"><div><span class="section-kicker">BILIBILI ACCOUNT</span><h2 id="account-title">B站登录状态</h2></div><span id="account-badge" class="badge muted">未配置</span></div><p class="card-description">投稿发现与观看历史同步需要 Cookie。关注管理和服务器资料读取不依赖 B站登录。</p><div class="cookie-settings-grid"><div><div class="account-summary"><div id="account-avatar" class="account-avatar" aria-hidden="true">B</div><div><strong id="account-name">尚未连接账号</strong><span id="account-id">配置 Cookie 后验证身份</span></div><span id="account-check" hidden>✓</span></div><div class="account-actions"><button id="validate-cookie" class="text-button" type="button" disabled>验证现有 Cookie</button><button id="clear-cookie" class="text-button danger" type="button" disabled>清除账号</button></div><details class="cookie-help"><summary>如何获取 Cookie？</summary><ol><li>在浏览器登录哔哩哔哩。</li><li>按 F12 打开“网络 / Network”，刷新页面。</li><li>选择发往 B站的请求，复制请求标头 Cookie 的完整值。</li></ol><p>普通网页无法直接读取 B站 Cookie；请勿分享登录凭据。</p></details></div><form id="cookie-form"><label for="cookie-input">Cookie 请求头</label><textarea id="cookie-input" rows="5" placeholder="SESSDATA=…; bili_jct=…; DedeUserID=…" autocomplete="off" spellcheck="false" required></textarea><p id="storage-note" class="field-note">Cookie 只交给本机 Agent，不发送到公共服务器。</p><button id="save-cookie" class="button primary" type="submit" disabled>验证并保存 Cookie ↗</button></form></div></section></section>
@@ -60,7 +62,15 @@
 <section class="card scan-card" aria-labelledby="scan-title"><div class="panel-heading"><h2 id="scan-title">获取 UP 主投稿视频</h2><button class="text-button" type="button" data-goto="settings">配置 B站 Cookie →</button></div><p class="card-description">分页整理当前登录态下可见的投稿；扫描和关注相互独立，选择关注后自动提交服务器。</p><form id="scan-form"><label for="creator-input">UP 主 UID / 空间链接</label><div class="scan-input-row"><input id="creator-input" placeholder="输入 UID 或 https://space.bilibili.com/…" autocomplete="off" required><button id="start-scan" class="button primary" type="submit" disabled>开始扫描 →</button></div></form><div class="scan-rule">“全部”指本次接口可枚举的可见投稿，包含合作视频，不保证包含隐藏或已删除内容。</div><div class="scan-progress-panel"><div class="progress-heading"><span id="scan-badge" class="badge muted">等待开始</span><span id="scan-uid" class="muted">准备你的第一份视频清单</span></div><div class="metrics"><div><span>已获取视频 ID</span><strong id="collected-count">0<small>条</small></strong></div><div><span>平台报告投稿数</span><strong id="reported-count">—</strong></div><div><span>已读取页数</span><strong id="page-count">0<small>页</small></strong></div></div><progress id="scan-progress" max="100" value="0" aria-label="投稿扫描进度"></progress><div class="progress-footer"><p id="scan-message" role="status">先在设置中配置 Cookie，再发起扫描。</p><div class="scan-actions"><button id="resume-scan" class="text-button" type="button" hidden>继续上次扫描</button><button id="cancel-scan" class="text-button danger" type="button" hidden>停止扫描</button></div></div></div><p class="field-note">关闭页面后 Agent 继续扫描，结果逐页保存；重启后可继续未完成任务。</p></section>
 <section class="card results-card" aria-labelledby="results-title"><div class="results-heading"><div><h2 id="results-title">视频清单 <span id="results-count" class="count-badge">0</span></h2><p id="results-description">扫描结果将在这里显示。</p></div><div class="export-actions"><button id="copy-ids" class="button secondary" type="button" disabled>复制全部 ID</button><button id="export-txt" class="button secondary" type="button" disabled>导出 TXT</button><button id="export-json" class="button secondary" type="button" disabled>JSON</button></div></div><div id="empty-state" class="empty-state"><span class="empty-icon">⌕</span><strong>还没有视频清单</strong><p>选择一位 UP，开始整理可见投稿。</p></div><div id="table-container" class="table-container" hidden><table><thead><tr><th>序号</th><th>视频 ID</th><th>标题</th><th>投稿时间</th><th>操作</th></tr></thead><tbody id="video-rows"></tbody></table></div><div class="results-footer"><span id="page-range">共 0 条视频 ID</span><div><button id="previous-page" class="page-button" type="button" disabled aria-label="上一页">←</button><span id="page-number">1</span><button id="next-page" class="page-button" type="button" disabled aria-label="下一页">→</button></div></div></section></section>
 <section id="detail-panel" data-page="detail" hidden aria-label="目标详情">
-<div class="detail-navigation"><a id="detail-back" href="#creators" class="text-button">← 返回库</a><button id="detail-refresh" type="button" class="button secondary" disabled>刷新资料 ↻</button></div>
+<div class="detail-navigation">
+<a id="detail-back" href="#creators" class="text-button">← 返回库</a>
+<div class="dl-actions">
+<button id="detail-refresh" type="button" class="button secondary" disabled>刷新资料 ↻</button>
+<div id="dl-quick" class="dl-actions" hidden>
+<button class="button secondary" data-download-settings>下载设置</button>
+<button id="dl-detail" class="button primary">↓ 下载投稿</button>
+</div></div></div>
+<div id="dl-feedback" class="dl-feedback" role="status" hidden><span></span><a href="#downloads">查看队列 →</a></div>
 <div id="detail-loading" class="loading-strip" role="status" hidden>正在读取详情…</div><p id="detail-error" class="inline-notice error" role="status" hidden></p>
 <div id="detail-body" hidden>
 <section class="card detail-hero"><div class="detail-profile"><div id="detail-avatar" class="entity-avatar large">◎</div><div class="detail-hero-info"><div class="detail-badges"><span id="detail-record-status" class="record-status"></span><span id="detail-local-state" class="local-state"></span></div><h1 id="detail-name"></h1><p id="detail-identity"></p><p id="detail-source" class="muted"></p><p id="detail-description" class="muted"></p><div class="detail-buttons"><button id="detail-follow" class="button primary" type="button">关注并跟踪</button><button id="detail-unfollow" class="button secondary" type="button" hidden>取消本地关注</button><button id="detail-scan" class="button secondary" type="button" hidden>获取全部视频</button><a id="detail-external" class="button secondary" target="_blank" rel="noopener noreferrer">在 B站打开 ↗</a></div></div></div><div class="detail-trend">
@@ -77,7 +87,90 @@
 <details id="detail-history"><summary>查看历史版本与内容对比</summary><div class="history-grid"><section class="card history-card"><div class="panel-heading"><div><h2>内容版本</h2><p class="muted">观测到的变化时间，非精确修改时间</p></div></div><div id="detail-versions" class="version-timeline"></div><div class="results-footer"><span id="detail-version-page"></span><div><button id="detail-previous" class="page-button" type="button" disabled aria-label="版本上一页">←</button><button id="detail-next" class="page-button" type="button" disabled aria-label="版本下一页">→</button></div></div></section>
 <section class="card snapshot-card"><h2 id="detail-snapshot-title">内容变化</h2><p id="detail-snapshot-note" class="field-note">选择版本查看变化。</p><button id="detail-compare" type="button" class="button secondary" hidden disabled>与上一版本比较</button><div id="detail-changes"></div><details><summary>查看所选版本的原始快照</summary><pre id="detail-snapshot"></pre></details></section></div></details>
 </div></section>
-<footer class="page-footer"><span>Bili History Tracker</span><span>个人关注留本地 · 公共历史由服务器提供</span></footer></main></div>
+<section id="dl" data-page="downloads" hidden>
+<div class="card dl-start">
+<form id="dl-search"><input id="dl-bv" placeholder="输入 BV 号" required aria-label="投稿 BV 号" autocomplete="off">
+<button class="button primary">加入队列</button><button id="dl-custom" type="button" class="button secondary">选择分 P 与内容</button></form>
+<button class="button secondary" data-download-settings>下载设置</button>
+<small id="dl-summary"></small><p id="dl-note" role="status"></p></div>
+<section class="card dl-panel">
+<div class="dl-heading"><h2>下载队列 <span id="dl-count"></span></h2>
+<select id="dl-filter" aria-label="筛选任务"><option value="">全部任务</option><option value="active">进行中</option><option value="attention">需要处理</option><option value="done">已完成</option></select></div>
+<div id="dl-tasks"></div>
+</section>
+</section>
+<section id="local" data-page="local" hidden>
+<div class="lv-tools">
+<h1>本地视频 <span id="lv-total"></span></h1>
+<input type="search" id="lv-query" placeholder="搜索标题或 BV 号" aria-label="搜索本地视频" maxlength="150">
+<button class="button secondary" id="lv-scan">重新扫描</button>
+</div>
+<div id="lv-message" role="status"></div>
+<div id="lv-grid"></div><div id="lv-pages"></div>
+</section>
+<section id="watch" data-page="watch" hidden>
+<div class="lv-top"><a href="#local">‹ 返回本地视频</a><span class="lv-readonly">本地只读</span></div>
+<div id="lv-watch"></div>
+</section><footer class="page-footer"><span>Bili History Tracker</span><span>个人关注留本地 · 公共历史由服务器提供</span></footer></main></div>
 <dialog id="follow-dialog" class="small-dialog" aria-labelledby="follow-dialog-title"><div class="panel-heading"><h2 id="follow-dialog-title">添加 UP 关注</h2><button id="follow-dialog-close" class="icon-button" type="button" aria-label="关闭添加关注">×</button></div><form id="follow-form"><label id="follow-input-label" for="follow-input">UP 主 UID / 空间链接</label><input id="follow-input" required autocomplete="off"><p class="field-note">先保存本地关注，再自动申请服务器跟踪。断连时保留待提交状态并重试。</p><div class="form-actions"><button class="button primary" type="submit">关注并跟踪</button></div></form><details id="follow-search-panel" class="follow-search-panel"><summary>搜索服务器记录</summary><p class="field-note">只搜索服务器已收录的目标，不是 B 站全站搜索。</p><form id="follow-search-form"><label id="follow-search-label" for="follow-search-input">UP 主名称</label><div class="search-form"><input id="follow-search-input" maxlength="300" required autocomplete="off"><button id="follow-search-submit" class="button secondary" type="submit">搜索</button></div></form><p id="follow-search-note" class="field-note" role="status"></p><div id="follow-search-results" class="compact-list"></div><div id="follow-search-pages" class="form-actions" hidden><button id="follow-search-previous" class="button secondary" type="button">上一页</button><button id="follow-search-next" class="button secondary" type="button">下一页</button></div></details></dialog>
 
+<dialog id="dl-dialog" class="dl-dialog" aria-labelledby="dl-title">
+<form id="dl-settings">
+<header><h2 id="dl-title">下载设置</h2><button id="dl-close" class="icon-button" type="button" aria-label="关闭">×</button></header>
+<p id="dl-help"></p>
+<fieldset><legend>保存内容</legend><div class="dl-picks">
+<label><input type="checkbox" id="dl-video">视频</label>
+<label><input type="checkbox" id="dl-comments">评论与回复</label>
+<label><input type="checkbox" id="dl-danmaku">弹幕</label>
+<label><input type="checkbox" id="dl-subtitles">字幕</label></div></fieldset>
+<div class="dl-fields">
+<label>画质上限<select id="dl-quality"><option>360</option><option>480</option><option>720</option><option>1080</option><option>2160</option></select></label>
+<label id="dl-parts-label">多分 P 投稿<select id="dl-parts"><option value="all">全部分 P</option><option value="first">仅第一个分 P</option></select></label>
+</div>
+<fieldset id="dl-options" hidden><legend>选择分 P</legend><div></div></fieldset>
+<fieldset id="dl-captions"><legend>字幕</legend>
+<div class="dl-fields">
+<label>语言<select id="dl-languages"><option value="all">全部语言</option><option value="zh">仅中文</option><option value="custom">指定语言</option></select></label>
+<label id="dl-lang-field" hidden>语言代码<input id="dl-lang" type="text" maxlength="256" placeholder="zh-CN,en,ja"></label>
+</div>
+<div class="dl-captions-row"><span>来源</span>
+<label><input id="dl-human" type="checkbox">人工字幕</label>
+<label><input id="dl-ai" type="checkbox">平台 AI 字幕</label></div>
+<div class="dl-captions-row"><span>保存</span>
+<label><input id="dl-srt" type="checkbox">外挂 SRT</label>
+<label><input id="dl-database" type="checkbox">数据库时间轴</label>
+<label><input id="dl-raw" type="checkbox">原始 JSON</label></div>
+<small>只下载当前账号可见的字幕。没有字幕时跳过，不影响视频下载。</small>
+</fieldset>
+<fieldset id="dl-rules"><legend>主评论范围</legend>
+<div class="dl-fields dl-range">
+<label>排序<select id="dl-mode"><option value="hot">按热度</option><option value="recent">按最新</option><option value="full">完整核对</option></select></label>
+<label id="dl-size">保留范围<select id="dl-limit-mode"><option value="count">前 N 条</option><option value="percent">前 N%</option><option value="page">仅首页</option><option value="all">全部符合条件</option></select></label>
+<label id="dl-count-field">数量上限<input type="number" min="1" max="1000" required id="dl-limit"></label>
+<label id="dl-percent-field">百分比（%）<input type="number" min="1" max="100" required id="dl-percent" list="dl-ratios"></label>
+<datalist id="dl-ratios"><option value="30"></option><option value="50"></option></datalist>
+</div>
+<div class="dl-fields" id="dl-conditions">
+<label>最低点赞数<input type="number" min="0" max="2147483647" required id="dl-min-likes" list="dl-like-levels" aria-describedby="dl-like-help"></label>
+<datalist id="dl-like-levels"><option value="0">不限</option><option value="1">至少有赞</option><option value="10"></option></datalist>
+<label>回复条件<select id="dl-reply-filter"><option value="any">不限</option><option value="with">仅有回复</option><option value="without">仅无回复</option></select></label>
+<small id="dl-like-help">0 不限，1 仅有赞，10 保留 10 赞及以上。只筛选主评论。</small>
+</div>
+<div id="dl-stop">
+<label><input type="checkbox" id="dl-smart-stop" aria-describedby="dl-mode-help">智能停止翻页</label>
+<label>连续<input type="number" min="1" max="1000" value="3" required id="dl-empty-page-limit" aria-label="连续无新增匹配的页数">页无新增匹配时停止</label>
+</div>
+<div id="dl-threads" class="dl-fields">
+<label id="dl-reply-field">楼中楼保存范围<select id="dl-reply-mode"><option value="none">仅主评论</option><option value="preview">随附回复 · 无额外请求</option><option value="page">每楼第一页</option><option value="all">每楼全部回复</option></select></label>
+<label id="dl-priority"><input type="checkbox" id="dl-roots-first">优先保存主评论</label>
+</div>
+<p id="dl-mode-help" aria-live="polite"></p>
+</fieldset>
+<fieldset id="dl-paths"><legend>本机目录</legend>
+<label>视频根目录<input id="dl-root" required autocomplete="off" spellcheck="false"></label>
+<label>媒体工具目录<input id="dl-tools" placeholder="留空使用 PATH" autocomplete="off" spellcheck="false"></label>
+<p id="dl-suggestion"></p></fieldset>
+<p id="dl-error" role="alert"></p>
+<footer><button type="button" id="dl-cancel" class="button secondary">取消</button><button id="dl-submit" class="button primary">保存设置</button></footer>
+</form></dialog>
 </body></html>

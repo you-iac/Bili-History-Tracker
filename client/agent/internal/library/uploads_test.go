@@ -58,7 +58,7 @@ func setUploadConfig(t *testing.T, store *localstate.Store, edit func(*Backgroun
 	if _, _, err := store.BackgroundConfig(data); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(store.DirectoryInfo().Directory, "config", "client.json"), data, 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(store.DirectoryInfo().Directory, "config.json"), data, 0600); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -238,7 +238,7 @@ func TestUploadsFileEditsIntervalsWindowsAndInvalidConfig(t *testing.T) {
 	if len(fake.calls) == calls {
 		t.Fatal("12h interval did not recalculate due")
 	}
-	file := filepath.Join(store.DirectoryInfo().Directory, "config", "client.json")
+	file := filepath.Join(store.DirectoryInfo().Directory, "config.json")
 	if err := os.WriteFile(file, []byte(`{"version":1,"version":1}`), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -429,7 +429,7 @@ func TestUploadsDirectorySwitchKeepsConfigAndCheckpoint(t *testing.T) {
 	if e := store.SwitchDirectory(target); e != nil {
 		t.Fatal(e)
 	}
-	if e := os.WriteFile(filepath.Join(original, "config", "client.json"), []byte("invalid original"), 0600); e != nil {
+	if e := os.WriteFile(filepath.Join(original, "config.json"), []byte("invalid original"), 0600); e != nil {
 		t.Fatal(e)
 	}
 	c, path, problem := s.reloadBackground()
@@ -443,6 +443,44 @@ func TestUploadsDirectorySwitchKeepsConfigAndCheckpoint(t *testing.T) {
 	page, e := s.NewUploads("", "", 1, 20)
 	if e != nil || page.Total != 30 {
 		t.Fatal(page, e)
+	}
+}
+
+func TestCombinedConfigUpgradeAndDeletion(t *testing.T) {
+	store, s := sqliteLibrary(t)
+	dir := store.DirectoryInfo().Directory
+	if err := os.MkdirAll(filepath.Join(dir, "config"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	old := defaultBackgroundConfig()
+	old.NewUploads.LookbackDays = 42
+	b, _ := json.Marshal(old)
+	original := filepath.Join(dir, "config", "client.json")
+	if err := os.WriteFile(original, b, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.records.WithLibrary(func(db *sql.DB) error {
+		_, err := db.Exec("UPDATE uploads_runtime SET config_seen=1 WHERE id=1")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	v, file, problem := s.reloadBackground()
+	if problem != "" || v != old || file != filepath.Join(dir, "config.json") {
+		t.Fatal(v, file, problem)
+	}
+	if previous, err := os.ReadFile(original); err != nil || string(previous) != string(b) {
+		t.Fatal(err)
+	}
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := New(store, remote.New(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, problem = restarted.reloadBackground(); problem == "" {
+		t.Fatal("删除统一配置后不应恢复原配置")
 	}
 }
 

@@ -112,11 +112,16 @@ func Run(o Options) (result error) {
 	for {
 		select {
 		case <-tray.Quit():
+			if n := runtime.PrepareExit(true); n > 0 {
+				// MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2，默认保留后台。
+				text := fmt.Sprintf("还有 %d 个下载请求保存在内存中，退出会丢失这些请求。已转入的任务可以在下次启动后恢复。\n\n仍要退出吗？", n)
+				if showMessage("退出 Bili History Tracker", text, 0x134) != 6 {
+					runtime.PrepareExit(false)
+					continue
+				}
+			}
 			return nil
 		case action := <-tray.Events():
-			if action == Exit {
-				return nil
-			}
 			select {
 			case operations <- action:
 			default:
