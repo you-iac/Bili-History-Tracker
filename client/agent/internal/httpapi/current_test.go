@@ -19,7 +19,7 @@ type currentPlatform struct{}
 
 func (currentPlatform) Current(_ context.Context, kind, id string) (bilibili.Metadata, error) {
 	value := int64(100)
-	return bilibili.Metadata{Kind: kind, ID: id, Name: "本地视频", Cover: "https://i0.hdslb.com/current.jpg", Metric: &value, OwnerID: "123", ObservedAt: time.Now().UnixMilli()}, nil
+	return bilibili.Metadata{Kind: kind, ID: id, Name: "本地视频", Cover: "https://i0.hdslb.com/current.jpg", Metric: &value, CommentCount: new(int64), OwnerID: "123", ObservedAt: time.Now().UnixMilli()}, nil
 }
 
 func TestCurrentPageHTTPRefreshAndCreatorFollowedVideos(t *testing.T) {
@@ -64,7 +64,7 @@ func TestCurrentPageHTTPRefreshAndCreatorFollowedVideos(t *testing.T) {
 			Items []struct{ Summary *remote.Item }
 		}
 	}
-	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &reply) != nil || reply.Catalog.Total != 2 || reply.Catalog.Items[0].Summary == nil || reply.Catalog.Items[0].Summary.Name != "本地视频" || batches.Load() != 1 {
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &reply) != nil || reply.Catalog.Total != 2 || reply.Catalog.Items[0].Summary == nil || reply.Catalog.Items[0].Summary.Name != "本地视频" || reply.Catalog.Items[0].Summary.CommentCount == nil || *reply.Catalog.Items[0].Summary.CommentCount != 0 || batches.Load() != 1 {
 		t.Fatal(w.Code, w.Body.String())
 	}
 }

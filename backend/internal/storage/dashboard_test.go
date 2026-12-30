@@ -7,6 +7,36 @@ import (
 	"time"
 )
 
+func TestVideoSeriesIndependentLimits(t *testing.T) {
+	s := openTestStore(t)
+	now := time.Now().UTC()
+	ctx := t.Context()
+	const id = "BV17x411w7KC"
+	if _, err := s.DB().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i<5000)
+INSERT INTO metric_samples SELECT 'bilibili','video',?,'comment',?+i,i FROM n`, id, now.UnixMilli()-5000); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordMetric(ctx, "bilibili", "video", id, "view", now, 37); err != nil {
+		t.Fatal(err)
+	}
+	single, err := s.Metrics(ctx, "bilibili", "video", id, 0, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	batch, err := s.MetricsBatch(ctx, "bilibili", "video", []string{id, "unknown"}, 7, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []MetricSeries{single, batch[id]} {
+		if len(v.Points) != 1 || v.Points[0].Value != 37 || v.Truncated || v.Comments == nil || !v.Comments.Truncated || len(v.Comments.Points) != 5000 || v.Comments.Points[0].Value != 1 || v.Comments.Points[4999].Value != 5000 {
+			t.Fatal("播放和评论的截断或顺序有误")
+		}
+	}
+	if v := batch["unknown"]; v.Points == nil || v.Comments == nil || v.Comments.Points == nil || len(v.Comments.Points) != 0 {
+		t.Fatal("空序列应保留数组")
+	}
+}
+
 func TestDashboardQueries(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()

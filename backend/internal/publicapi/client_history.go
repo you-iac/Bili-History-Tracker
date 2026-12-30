@@ -15,9 +15,13 @@ import (
 )
 
 func metadataItem(i storage.ContentItem) map[string]any {
-	return map[string]any{"kind": i.Kind, "id": i.ID, "name": i.Name, "cover": i.Cover,
+	item := map[string]any{"kind": i.Kind, "id": i.ID, "name": i.Name, "cover": i.Cover,
 		"owner_id": i.OwnerID, "owner_name": i.OwnerName, "metric": i.Metric, "published_at": i.PublishedAt,
 		"seq": i.Seq, "observed_at": i.ObservedAt, "recorded": hasRecordedContent(i)}
+	if i.Kind == "video" {
+		item["comment_count"] = i.CommentCount
+	}
+	return item
 }
 
 func (s *Server) batchMetrics(w http.ResponseWriter, r *http.Request) {
@@ -69,6 +73,9 @@ func (s *Server) batchMetrics(w http.ResponseWriter, r *http.Request) {
 	items := make([]map[string]any, 0, len(input.IDs))
 	for _, id := range input.IDs {
 		i := map[string]any{"kind": input.Kind, "id": id, "points": series[id].Points, "truncated": series[id].Truncated}
+		if series[id].Comments != nil {
+			i["comments"] = series[id].Comments
+		}
 		if detail, exists := details[id]; exists {
 			i["fallback"] = metadataItem(detail)
 		}

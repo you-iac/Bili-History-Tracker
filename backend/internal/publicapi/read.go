@@ -23,7 +23,11 @@ func hasRecordedContent(i storage.ContentItem) bool {
 
 func clientItem(i storage.ContentItem) map[string]any {
 	i.Recorded = hasRecordedContent(i)
-	return map[string]any{"kind": i.Kind, "id": i.ID, "name": i.Name, "owner_id": i.OwnerID, "owner_name": i.OwnerName, "metric": i.Metric, "growth": i.Growth, "growth_from": i.GrowthFrom, "growth_to": i.GrowthTo, "seq": i.Seq, "observed_at": i.ObservedAt, "published_at": i.PublishedAt, "recorded": i.Recorded, "tracking": i.Following, "status": i.Status, "video_count": i.VideoCount, "video_views": i.VideoViews, "recent_videos": i.RecentVideos}
+	item := map[string]any{"kind": i.Kind, "id": i.ID, "name": i.Name, "owner_id": i.OwnerID, "owner_name": i.OwnerName, "metric": i.Metric, "growth": i.Growth, "growth_from": i.GrowthFrom, "growth_to": i.GrowthTo, "seq": i.Seq, "observed_at": i.ObservedAt, "published_at": i.PublishedAt, "recorded": i.Recorded, "tracking": i.Following, "status": i.Status, "video_count": i.VideoCount, "video_views": i.VideoViews, "recent_videos": i.RecentVideos}
+	if i.Kind == "video" {
+		item["comment_count"] = i.CommentCount
+	}
+	return item
 }
 
 // clientOverview 只返回公开库统计和近期内容，不暴露日志、管理错误或私人数据。

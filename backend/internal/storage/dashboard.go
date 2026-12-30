@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -15,6 +16,7 @@ import (
 // ContentItem 是页面读取模型；Metric/Growth 为 nil 表示未知或样本不足。
 // VideoViews 汇总已记录投稿播放量，RecentVideos 统计近7个 UTC 日已记录投稿；均不是全站完整数据。
 type ContentItem struct {
+	CommentCount                                          *int64 // 仅视频有值，nil 表示未知。
 	Kind, ID, Name, Cover, OwnerID, OwnerName             string
 	Metric, Growth                                        *int64
 	VideoViews, RecentVideos                              *int64
@@ -45,7 +47,37 @@ type MetricPoint struct {
 type MetricSeries struct {
 	Points    []MetricPoint `json:"points"`
 	Truncated bool          `json:"truncated"`
+	// 仅视频主序列携带评论日采样。各自截断，日期无需与播放点对齐。
+	Comments *MetricSeries `json:"comments,omitempty"`
 }
+
+func emptySeries(kind string) MetricSeries {
+	s := MetricSeries{Points: []MetricPoint{}}
+	if kind == "video" {
+		s.Comments = &MetricSeries{Points: []MetricPoint{}}
+	}
+	return s
+}
+
+// 单查和批查都按降序取至多 5001 点，最后一条仅用来识别截断。
+func (s *MetricSeries) appendRecent(metric string, p MetricPoint) {
+	if metric == "comment" {
+		s = s.Comments
+	}
+	if len(s.Points) < 5000 {
+		s.Points = append(s.Points, p)
+	} else {
+		s.Truncated = true
+	}
+}
+
+func (s MetricSeries) chronological() {
+	slices.Reverse(s.Points)
+	if s.Comments != nil {
+		slices.Reverse(s.Comments.Points)
+	}
+}
+
 type VersionEntry struct {
 	Kind, ID, Name string
 	Seq, At        int64
@@ -80,7 +112,7 @@ const catalogCTE = `WITH items AS (
 SELECT 'video' kind, v.video_id id, v.title name, v.creator_id owner_id, c.name owner_name,
 v.view_count metric, v.current_seq seq, 0 video_count, v.first_seen_at first_seen,
 v.last_observed_at observed, COALESCE(v.published_at,0) published, 1 recorded,
-v.view_count video_views, NULL recent_videos
+v.view_count video_views, NULL recent_videos, v.comment_count
 FROM videos v JOIN creators c ON c.platform=v.platform AND c.creator_id=v.creator_id WHERE v.platform=:platform
 UNION ALL
 SELECT 'creator', c.creator_id, c.name, '', '', c.follower_count, COALESCE(c.current_profile_seq,0),
@@ -88,10 +120,10 @@ SELECT 'creator', c.creator_id, c.name, '', '', c.follower_count, COALESCE(c.cur
 c.first_seen_at, COALESCE(c.last_profile_observed_at,0),
 COALESCE((SELECT MAX(v.published_at) FROM videos v WHERE v.platform=c.platform AND v.creator_id=c.creator_id),0), 1,
 (SELECT SUM(v.view_count) FROM videos v WHERE v.platform=c.platform AND v.creator_id=c.creator_id),
-(SELECT COUNT(*) FROM videos v WHERE v.platform=c.platform AND v.creator_id=c.creator_id AND v.published_at>=:since AND v.published_at<=:now)
+(SELECT COUNT(*) FROM videos v WHERE v.platform=c.platform AND v.creator_id=c.creator_id AND v.published_at>=:since AND v.published_at<=:now),NULL
 FROM creators c WHERE c.platform=:platform
 UNION ALL
-SELECT t.target_type,t.target_id,t.target_id,'','',NULL,0,0,t.created_at,0,0,0,NULL,NULL FROM tracking_targets t
+SELECT t.target_type,t.target_id,t.target_id,'','',NULL,0,0,t.created_at,0,0,0,NULL,NULL,NULL FROM tracking_targets t
 WHERE t.platform=:platform AND NOT EXISTS (SELECT 1 FROM videos v WHERE t.target_type='video' AND v.platform=t.platform AND v.video_id=t.target_id)
 AND NOT EXISTS (SELECT 1 FROM creators c WHERE t.target_type='creator' AND c.platform=t.platform AND c.creator_id=t.target_id)
 ), windows AS (
@@ -237,7 +269,7 @@ func scanContent(rows interface{ Scan(...any) error }, now time.Time) (ContentIt
 	var i ContentItem
 	var metric, growth, videoViews, recentVideos sql.NullInt64
 	err := rows.Scan(&i.Kind, &i.ID, &i.Name, &i.OwnerID, &i.OwnerName, &metric, &i.Seq, &i.VideoCount, &i.FirstSeenAt, &i.ObservedAt, &i.PublishedAt, &i.Recorded,
-		&videoViews, &recentVideos, &i.Following, &i.IntervalSeconds, &i.NextRunAt, &i.LastRunAt, &i.LastResult, &i.LastSuccessAt, &i.Failures, &i.LastFailureAt, &i.FailureReason, &i.RecoveredAt, &growth, &i.GrowthFrom, &i.GrowthTo, &i.Cover)
+		&videoViews, &recentVideos, &i.CommentCount, &i.Following, &i.IntervalSeconds, &i.NextRunAt, &i.LastRunAt, &i.LastResult, &i.LastSuccessAt, &i.Failures, &i.LastFailureAt, &i.FailureReason, &i.RecoveredAt, &growth, &i.GrowthFrom, &i.GrowthTo, &i.Cover)
 	if videoViews.Valid {
 		i.VideoViews = &videoViews.Int64
 	}
@@ -305,26 +337,30 @@ func (s *Store) Metrics(ctx context.Context, platform, kind, id string, days int
 	if days > 0 {
 		from = now.UTC().Truncate(24*time.Hour).AddDate(0, 0, -days+1).UnixMilli()
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT sampled_at,value FROM metric_samples WHERE platform=? AND subject_type=? AND subject_id=? AND metric=? AND sampled_at>=? AND sampled_at<=? ORDER BY sampled_at DESC LIMIT 5001`, platform, kind, id, metric, from, now.UnixMilli())
+	// 两次有界索引查找在同一 SQL 快照中执行，避免全量曲线扫描整个历史。
+	const recent = `SELECT * FROM (SELECT metric,sampled_at,value FROM metric_samples
+WHERE platform=?1 AND subject_type=?2 AND subject_id=?3 AND sampled_at>=?4 AND sampled_at<=?5
+AND metric=`
+	const tail = ` ORDER BY sampled_at DESC LIMIT 5001)`
+	query := recent + "?6" + tail
+	if kind == "video" {
+		query += " UNION ALL " + recent + "'comment'" + tail
+	}
+	rows, err := s.db.QueryContext(ctx, query+" ORDER BY sampled_at DESC", platform, kind, id, from, now.UnixMilli(), metric)
 	if err != nil {
 		return MetricSeries{}, err
 	}
 	defer rows.Close()
-	result := MetricSeries{Points: []MetricPoint{}}
+	result := emptySeries(kind)
 	for rows.Next() {
 		var p MetricPoint
-		if err := rows.Scan(&p.At, &p.Value); err != nil {
+		var label string
+		if err := rows.Scan(&label, &p.At, &p.Value); err != nil {
 			return result, err
 		}
-		result.Points = append(result.Points, p)
+		result.appendRecent(label, p)
 	}
-	if len(result.Points) > 5000 {
-		result.Truncated = true
-		result.Points = result.Points[:5000]
-	}
-	for left, right := 0, len(result.Points)-1; left < right; left, right = left+1, right-1 {
-		result.Points[left], result.Points[right] = result.Points[right], result.Points[left]
-	}
+	result.chronological()
 	return result, rows.Err()
 }
 

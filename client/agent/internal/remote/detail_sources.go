@@ -17,9 +17,17 @@ type Record struct {
 	ObservedAt int64  `json:"observed_at"`
 	Recorded   bool   `json:"recorded"`
 }
-type Series struct {
+
+// CommentSeries 单独记录评论采样与截断状态，日期不要求与播放一致。
+type CommentSeries struct {
 	Points    []Point `json:"points"`
 	Truncated bool    `json:"truncated"`
+}
+
+type Series struct {
+	Comments  *CommentSeries `json:"comments,omitempty"`
+	Points    []Point        `json:"points"`
+	Truncated bool           `json:"truncated"`
 }
 type History struct {
 	Record  Record `json:"record"`
@@ -46,6 +54,27 @@ type VersionSnapshot struct {
 	Snapshot json.RawMessage `json:"snapshot"`
 }
 
+func (i Item) validComments(kind string) bool {
+	return i.CommentCount == nil || kind == "video" && *i.CommentCount >= 0
+}
+
+func validPoints(points []Point) bool {
+	if points == nil || len(points) > 5000 {
+		return false
+	}
+	for i, p := range points {
+		if p.At < 0 || p.Value < 0 || i > 0 && p.At <= points[i-1].At {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *CommentSeries) valid(kind string) bool {
+	// 旧服务没有 comments，不能据此推断评论数为零。
+	return s == nil || kind == "video" && validPoints(s.Points)
+}
+
 func detailPath(kind, id string) string {
 	return "/api/detail/" + url.PathEscape(kind) + "/" + url.PathEscape(id)
 }
@@ -64,21 +93,11 @@ func (c *Client) History(ctx context.Context, base, kind, id, days string) (Hist
 	if err != nil {
 		return r, err
 	}
-	if r.Record.Kind != kind || r.Record.ID != id || r.Record.Seq < 0 || r.Record.ObservedAt < 0 || r.Record.Recorded != (r.Record.Seq > 0) || r.Target.Recorded != r.Record.Recorded || r.Metrics.Points == nil {
+	if r.Record.Kind != kind || r.Record.ID != id || r.Record.Seq < 0 || r.Record.ObservedAt < 0 || r.Record.Recorded != (r.Record.Seq > 0) || r.Target.Recorded != r.Record.Recorded || !validPoints(r.Metrics.Points) || !r.Metrics.Comments.valid(kind) {
 		return r, invalidDetail()
 	}
 	if err = r.Target.normalize(kind, id); err != nil {
 		return r, err
-	}
-	if len(r.Metrics.Points) > 5000 {
-		return r, invalidDetail()
-	}
-	var last int64
-	for _, p := range r.Metrics.Points {
-		if p.At < last || p.At < 0 || p.Value < 0 {
-			return r, invalidDetail()
-		}
-		last = p.At
 	}
 	return r, nil
 }
@@ -87,7 +106,7 @@ func (c *Client) History(ctx context.Context, base, kind, id, days string) (Hist
 func (c *Client) Saved(ctx context.Context, base, kind, id string) (Saved, error) {
 	var r Saved
 	err := c.call(ctx, base, "GET", detailPath(kind, id)+"/saved", nil, &r)
-	if err == nil && (r.Item.Kind != kind || r.Item.ID != id || r.Item.Seq < 1 || !r.Item.Recorded || r.Item.ObservedAt < 0 || r.SnapshotAt < 0 || r.Item.Metric != nil && *r.Item.Metric < 0) {
+	if err == nil && (r.Item.Kind != kind || r.Item.ID != id || !r.Item.validComments(kind) || r.Item.Seq < 1 || !r.Item.Recorded || r.Item.ObservedAt < 0 || r.SnapshotAt < 0 || r.Item.Metric != nil && *r.Item.Metric < 0) {
 		err = invalidDetail()
 	}
 	return r, err

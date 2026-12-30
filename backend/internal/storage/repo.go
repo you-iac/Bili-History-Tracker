@@ -41,6 +41,7 @@ type VideoDetail struct {
 	VideoID        string
 	Title          string
 	ViewCount      *int64
+	CommentCount   *int64
 	PublishedAt    *int64
 	FirstSeenAt    int64
 	LastObservedAt int64
@@ -238,13 +239,13 @@ func (s *Store) LatestVideo(ctx context.Context, platform, videoID string) (Vide
 	var viewCount, publishedAt sql.NullInt64
 	var payload string
 	err := s.db.QueryRowContext(ctx, `
-SELECT v.video_id, v.title, v.view_count, v.published_at, v.first_seen_at, v.last_observed_at,
+SELECT v.video_id, v.title, v.view_count, v.comment_count, v.published_at, v.first_seen_at, v.last_observed_at,
        v.current_seq, x.payload, x.source_url, x.observed_at
 FROM videos AS v
 JOIN video_versions AS x
   ON x.platform = v.platform AND x.video_id = v.video_id AND x.seq = v.current_seq
 WHERE v.platform = ? AND v.video_id = ?`, platform, videoID).Scan(
-		&detail.VideoID, &detail.Title, &viewCount, &publishedAt, &detail.FirstSeenAt,
+		&detail.VideoID, &detail.Title, &viewCount, &detail.CommentCount, &publishedAt, &detail.FirstSeenAt,
 		&detail.LastObservedAt, &detail.CurrentSeq, &payload, &detail.SourceURL, &detail.ObservedAt)
 	if err != nil {
 		return VideoDetail{}, err

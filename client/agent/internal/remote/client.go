@@ -50,6 +50,7 @@ type Item struct {
 	OwnerID        string `json:"owner_id"`
 	OwnerName      string `json:"owner_name"`
 	Metric         *int64 `json:"metric"`
+	CommentCount   *int64 `json:"comment_count,omitempty"`
 	Growth         *int64 `json:"growth"`
 	VideoViews     *int64 `json:"video_views"`
 	RecentVideos   *int64 `json:"recent_videos"`
@@ -82,12 +83,9 @@ type Version struct {
 	Name string `json:"name"`
 }
 type Detail struct {
-	Target  *Status `json:"target,omitempty"`
-	Item    Item    `json:"item"`
-	Metrics struct {
-		Points    []Point `json:"points"`
-		Truncated bool    `json:"truncated"`
-	} `json:"metrics"`
+	Target       *Status         `json:"target,omitempty"`
+	Item         Item            `json:"item"`
+	Metrics      Series          `json:"metrics"`
 	Versions     []Version       `json:"versions"`
 	VersionPage  int             `json:"version_page"`
 	VersionTotal int             `json:"version_total"`
@@ -176,6 +174,13 @@ func (c *Client) Catalog(ctx context.Context, base, kind, q, id string, page int
 	err := c.call(ctx, base, "GET", path+"?"+query.Encode(), nil, &result)
 	if err == nil && (result.Items == nil || result.Page < 1 || result.Limit < 1 || result.Total < 0) {
 		err = &Error{Message: "服务器公开库格式不兼容，请更新 backend。", Status: 502}
+	}
+	if err == nil {
+		for _, item := range result.Items {
+			if !item.validComments(kind) {
+				return Catalog{}, invalidDetail()
+			}
+		}
 	}
 	return result, err
 }
@@ -409,6 +414,9 @@ func (c *Client) Detail(ctx context.Context, base, kind, id string, page int, se
 		if e := result.Target.normalize(kind, id); e != nil {
 			return result, e
 		}
+	}
+	if err == nil && (!result.Item.validComments(kind) || !result.Metrics.Comments.valid(kind)) {
+		return result, invalidDetail()
 	}
 	if err == nil && (result.Item.Kind != kind || result.Item.ID != id) {
 		err = &Error{Message: "服务器资料标识不匹配。", Status: 502}

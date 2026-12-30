@@ -98,6 +98,54 @@ func seedDashboard(t *testing.T, store *storage.Store) {
 	}
 }
 
+type countingMetrics struct {
+	dashboardReader
+	windows []int
+}
+
+func (c *countingMetrics) Metrics(ctx context.Context, platform, kind, id string, days int, now time.Time) (storage.MetricSeries, error) {
+	c.windows = append(c.windows, days)
+	return c.dashboardReader.Metrics(ctx, platform, kind, id, days, now)
+}
+
+func TestVideoCommentPanel(t *testing.T) {
+	s, store, q := dashboardServer(t)
+	seedDashboard(t, store)
+	reader := &countingMetrics{dashboardReader: s.reader}
+	s.reader = reader
+	if _, err := store.DB().Exec("UPDATE videos SET comment_count=0"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordMetric(t.Context(), "bilibili", "video", "BV17x411w7KC", "comment", time.Now(), 0); err != nil {
+		t.Fatal(err)
+	}
+	read := func(path string) string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		if w.Code != 200 {
+			t.Fatal(path, w.Code)
+		}
+		return w.Body.String()
+	}
+	body := read("/detail/video/BV17x411w7KC?days=all")
+	if !strings.Contains(body, "data-metric-choice") || !strings.Contains(body, "0 评论") {
+		t.Error("详情缺少评论或切换入口")
+	}
+	if len(reader.windows) != 1 || reader.windows[0] != 0 {
+		t.Errorf("全部时间重复查询: %v", reader.windows)
+	}
+	if !strings.Contains(read("/videos"), "0 评论") {
+		t.Error("卡片丢失零评论")
+	}
+	if strings.Contains(read("/detail/creator/12345"), "data-metric-choice") {
+		t.Error("作者不应展示视频指标选择器")
+	}
+	if q.calls.Load() != 0 {
+		t.Fatal("浏览触发了采集")
+	}
+}
+
 func TestDashboardPagesAndAPI(t *testing.T) {
 	server, store, q := dashboardServer(t)
 	seedDashboard(t, store)

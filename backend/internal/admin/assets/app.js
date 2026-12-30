@@ -15,11 +15,19 @@
     if (!points.length) return { count: 0, delta: null, from: null, to: null };
     return { count: points.length, delta: points.length > 1 ? points.at(-1).value - points[0].value : null, from: points[0].at, to: points.at(-1).at };
   }
-  if (typeof module !== "undefined") module.exports = { segments, summary };
+  function validSeries(series) {
+    return Array.isArray(series?.points) && series.points.length <= 5000 &&
+      series.points.every((p,i) => Number.isSafeInteger(p?.at) && p.at >= 0 && p.at <= 8640000000000000 &&
+        (!i || p.at > series.points[i-1].at) && Number.isFinite(p.value) && p.value >= 0);
+  }
+  function selectedSeries(data, choice) {
+    return choice === "comments" ? data.comments ?? { points: [], truncated: false } : data;
+  }
+  if (typeof module !== "undefined") module.exports = { segments, summary, selectedSeries, validSeries };
   if (typeof document === "undefined") return;
   document.documentElement.classList.add("js");
-  const number = value => new Intl.NumberFormat("zh-CN").format(value);
-  const compact = value => new Intl.NumberFormat("zh-CN", { notation: "compact", maximumFractionDigits: 1 }).format(value);
+  const number = new Intl.NumberFormat("zh-CN").format;
+  const compact = new Intl.NumberFormat("zh-CN", { notation: "compact", maximumFractionDigits: 1 }).format;
   const utcDate = at => new Date(at).toISOString().slice(0, 10);
   const svgNS = "http://www.w3.org/2000/svg";
   let chartID = 0;
@@ -100,18 +108,56 @@
   document.querySelectorAll("[data-chart]").forEach(container => { renderChart(container); let timer; new ResizeObserver(() => { clearTimeout(timer); timer = setTimeout(() => renderChart(container), 80); }).observe(container); });
   const selector = document.querySelector("[data-metric-days]");
   if (selector) {
-    let controller, previous = selector.value;
+    const panel = selector.closest("[data-metric-panel]"), chart = panel.querySelector("[data-chart]");
+    const choice = panel.querySelector("[data-metric-choice]");
+    let controller, previous = selector.value, data = JSON.parse(chart.dataset.series);
+    function updateMetric() {
+      const series = selectedSeries(data, choice?.value);
+      const label = choice ? (choice.value === "comments" ? "评论数" : "播放量") : "粉丝数";
+      panel.querySelector("[data-metric-title]").textContent = label + "变化";
+      panel.querySelector("[data-metric-label]").textContent = label;
+      panel.querySelector("[data-metric-limit]").textContent = series.truncated ? "当前仅显示最近 5000 个采样点。" : "";
+      chart.dataset.label = label + "变化";
+      chart.dataset.series = JSON.stringify({points: series.points, truncated: series.truncated});
+      renderChart(chart);
+      const rows = document.createDocumentFragment();
+      for (const point of series.points) {
+        const row = document.createElement("tr"), at = document.createElement("td"), value = document.createElement("td");
+        at.textContent = utcDate(point.at); value.textContent = number(point.value);
+        row.append(at, value); rows.append(row);
+      }
+      if (!series.points.length) {
+        const row = document.createElement("tr"), cell = document.createElement("td");
+        cell.colSpan = 2; cell.textContent = "暂无有效日采样。"; row.append(cell); rows.append(row);
+      }
+      panel.querySelector("[data-metric-rows]").replaceChildren(rows);
+    }
+    if (choice) {
+      choice.hidden = false;
+      choice.addEventListener("change", updateMetric);
+      if (choice.value === "comments") updateMetric();
+    }
     selector.closest("form").addEventListener("submit", event => event.preventDefault());
     selector.addEventListener("change", async () => {
-      controller?.abort(); controller = new AbortController(); const panel = selector.closest("[data-metric-panel]"), chart = panel.querySelector("[data-chart]"); panel.setAttribute("aria-busy", "true");
+      controller?.abort();
+      const current = new AbortController(), days = selector.value;
+      controller = current;
+      panel.setAttribute("aria-busy", "true");
       try {
-        const response = await fetch(`${chart.dataset.endpoint}?days=${encodeURIComponent(selector.value)}`, { signal: controller.signal, headers: { Accept: "application/json" } }); if (!response.ok) throw new Error("无法读取趋势，请稍后重试。");
-        const series = await response.json(); chart.dataset.series = JSON.stringify(series); renderChart(chart);
-        const rows = panel.querySelector("[data-metric-rows]"); rows.replaceChildren();
-        for (const point of series.points) { const row = document.createElement("tr"), at = document.createElement("td"), value = document.createElement("td"); at.textContent = utcDate(point.at); value.textContent = number(point.value); row.append(at, value); rows.append(row); }
-        if (!series.points.length) { const row = document.createElement("tr"), cell = document.createElement("td"); cell.colSpan = 2; cell.textContent = "暂无有效日采样。"; row.append(cell); rows.append(row); }
-        const url = new URL(location.href); url.searchParams.set("days", selector.value); history.replaceState(null, "", url); previous = selector.value;
-      } catch (error) { if (error.name !== "AbortError") { selector.value = previous; toast(error.message, true); } } finally { panel.removeAttribute("aria-busy"); }
+        const response = await fetch(`${chart.dataset.endpoint}?days=${encodeURIComponent(days)}`, { signal: current.signal, headers: { Accept: "application/json" } });
+        if (!response.ok) throw new Error("无法读取趋势，请稍后重试。");
+        const incoming = await response.json();
+        if (controller !== current) return;
+        if (!validSeries(incoming) || (incoming.comments != null && !validSeries(incoming.comments))) throw new Error("趋势数据格式无效。");
+        data = incoming;
+        updateMetric();
+        previous = days;
+        const url = new URL(location.href); url.searchParams.set("days", days); history.replaceState(null, "", url);
+      } catch (error) {
+        if (controller === current) { selector.value = previous; toast(error.message, true); }
+      } finally {
+        if (controller === current) panel.removeAttribute("aria-busy");
+      }
     });
   }
   document.querySelectorAll("img").forEach(image => { image.addEventListener("error", () => { image.style.display = "none"; }); if (image.complete && image.naturalWidth === 0) image.style.display = "none"; });

@@ -15,7 +15,7 @@ import (
 // 缺失计数保留 nil，失败不判定删除；不能作为服务器历史观测写回。
 type Metadata struct {
 	Kind, ID, Name, Description, Cover, OwnerID, OwnerName string
-	Metric                                                 *int64
+	Metric, CommentCount                                   *int64
 	ObservedAt, PublishedAt                                int64
 }
 
@@ -86,6 +86,7 @@ func (c *Client) current(ctx context.Context, cookie, kind, id string) (Metadata
 			} `json:"owner"`
 			Stat *struct {
 				Views *int64 `json:"view"`
+				Reply *int64 `json:"reply"`
 			} `json:"stat"`
 		}
 		if err := c.getWith(ctx, httpClient, "/x/web-interface/view", url.Values{"bvid": {id}}, cookie, "", &data); err != nil {
@@ -99,6 +100,9 @@ func (c *Client) current(ctx context.Context, cookie, kind, id string) (Metadata
 		item.OwnerID, item.OwnerName, item.PublishedAt = data.Owner.ID.String(), data.Owner.Name, data.Published*1000
 		if data.Stat != nil {
 			item.Metric = data.Stat.Views
+			if data.Stat.Reply != nil && *data.Stat.Reply >= 0 {
+				item.CommentCount = data.Stat.Reply
+			}
 		}
 	}
 	if item.Metric != nil && *item.Metric < 0 {
