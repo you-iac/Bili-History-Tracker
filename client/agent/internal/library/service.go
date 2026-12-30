@@ -770,7 +770,7 @@ func (s *Service) Detail(ctx context.Context, kind, id string, page int, seq int
 		}
 		if s.current != nil && seq == 0 && data.Item.MetadataSource != "" {
 			view.Detail = data
-			view.Metrics.Points = []remote.Point{}
+			view.Metrics = remote.Series{Points: []remote.Point{}}
 			view.Versions = []remote.Version{}
 			view.VersionPage = 1
 			view.VersionLimit = 10

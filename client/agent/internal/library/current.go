@@ -66,7 +66,7 @@ func (s *Service) readCurrent(ctx context.Context, kind, id string) (remote.Item
 		if data.Kind != kind || data.ID != id || data.Name == "" || data.Metric != nil && *data.Metric < 0 {
 			err = errors.New("本地平台资料身份或数量无效。")
 		} else {
-			item = remote.Item{Kind: kind, ID: id, Name: data.Name, Cover: remote.NormalizeImageURL(data.Cover), OwnerID: data.OwnerID, OwnerName: data.OwnerName, Metric: data.Metric, PublishedAt: data.PublishedAt, MetadataSource: "bilibili", MetadataAt: data.ObservedAt}
+			item = remote.Item{Kind: kind, ID: id, Name: data.Name, Cover: remote.NormalizeImageURL(data.Cover), OwnerID: data.OwnerID, OwnerName: data.OwnerName, Metric: data.Metric, CommentCount: data.CommentCount, PublishedAt: data.PublishedAt, MetadataSource: "bilibili", MetadataAt: data.ObservedAt}
 		}
 	}
 	s.mu.Lock()
@@ -95,6 +95,7 @@ func mergeCurrent(seed, current remote.Item) remote.Item {
 	seed.Kind, seed.ID = current.Kind, current.ID
 	seed.Name, seed.Cover, seed.OwnerID, seed.OwnerName = current.Name, current.Cover, current.OwnerID, current.OwnerName
 	seed.Metric, seed.PublishedAt = current.Metric, current.PublishedAt
+	seed.CommentCount = current.CommentCount
 	seed.MetadataSource, seed.MetadataAt = current.MetadataSource, current.MetadataAt
 	seed.MetadataError = current.MetadataError
 	if current.MetadataSource != "bilibili" && current.Seq >= seed.Seq {
@@ -119,6 +120,10 @@ func mergeFallback(item, fallback remote.Item) remote.Item {
 			item.Metric = fallback.Metric
 			mixed = true
 		}
+		if item.Kind == "video" && item.CommentCount == nil && fallback.CommentCount != nil {
+			item.CommentCount = fallback.CommentCount
+			mixed = true
+		}
 		if item.Cover == "" && fallback.Cover != "" {
 			item.Cover = fallback.Cover
 			mixed = true
@@ -132,9 +137,13 @@ func mergeFallback(item, fallback remote.Item) remote.Item {
 	return item
 }
 
+func needsFallback(item remote.Item) bool {
+	return item.Metric == nil || item.Cover == "" || item.Kind == "video" && item.CommentCount == nil
+}
+
 func (s *Service) currentOrFallback(ctx context.Context, base, kind, id string) (remote.Item, error) {
 	item, err := s.readCurrent(ctx, kind, id)
-	if err == nil && item.Metric != nil && item.Cover != "" {
+	if err == nil && !needsFallback(item) {
 		return item, nil
 	}
 	fallback, readErr := s.client.Metadata(ctx, base, kind, id)
@@ -196,7 +205,7 @@ func (s *Service) currentItems(ctx context.Context, base, kind string, ids []str
 	fallbackIDs := []string{}
 	for _, id := range ids {
 		item, ok := items[id]
-		if !ok || item.Metric == nil || item.Cover == "" {
+		if !ok || needsFallback(item) {
 			fallbackIDs = append(fallbackIDs, id)
 		}
 	}
