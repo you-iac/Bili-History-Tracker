@@ -323,8 +323,8 @@ library.js[AU8S]: F:协调个人库分页筛选、总览计数、添加关注对
 navigation.js[EU6T]: F:管理白名单哈希路由、侧栏标题与移动端菜单，页面切换不终止后台任务 | R:code:client/frontend/view.mjs,code:client/frontend/index.html | A:initNavigation | S:移动端展开时侧栏外内容 inert；未知片段与启动密钥不得成为页面
 new-uploads.js[AU7S]: F:按 UP 展示本地新投稿候选，展开时独立分页视频并复用库的横排资料与图片 | R:code:client/frontend/cards.js,code:client/frontend/images.js,code:client/frontend/view.mjs | A:initNewUploads | S:展开状态在轮询时保留；查询、离开或关闭后的旧请求不能覆盖当前视图；子列表每页 5 条
 new-uploads.test.mjs[TU6S]: F:验证新投稿页的折叠、局部分页、轮询保留与迟到响应隔离 | R:code:client/frontend/new-uploads.js | A:- | S:图片加载另有浏览器验收，不在本测试覆盖
-trend.mjs[KA7T]: F:为双端选择指标、归并 UTC 日采样并渲染真实缺口的趋势与精确采样表 | R:code:client/frontend/view.mjs,code:client/frontend/detail.js,code:backend/internal/publicview/assets/detail.mjs | A:selectTrend,trendModel,renderTrend,renderSamples | S:评论缺失不回退播放，作者仅粉丝。非负有效点按日取最新，缺口断线，净变化可负。
-trend.test.mjs[TA7T]: F:验证双指标隔离、旧数据兼容、日采样去重与缺口、异常值过滤及净变化 | R:code:client/frontend/trend.mjs | A:- | S:真实零保留，空或单点不推断净变化。
+trend.mjs[KA7T]: F:为工作台与公开详情选择指标并绘制按 UTC 日期聚合的非负计数曲线及精确采样表 | R:code:client/frontend/view.mjs,code:client/frontend/detail.js,code:backend/internal/publicview/assets/detail.mjs | A:selectTrend,trendModel,renderTrend,renderSamples | S:评论缺失不借用播放点，作者只选粉丝。同日取最新，跨缺口断线，纵轴非负且步长为正整数，净变化允许负数。
+trend.test.mjs[TA7T]: F:检验指标隔离、旧数据、无效点剔除、日采样断线与零值附近的整数刻度范围 | R:code:client/frontend/trend.mjs | A:- | S:全零也须可绘制，空与单点不推断变化，零值附近仍可表现计数下降。
 view.mjs[CU8T]: F:提供哈希路由、卡片分页、进度与数值时间展示、快照变化等纯函数 | R:code:client/frontend/cards.js,code:client/frontend/detail.js,code:client/frontend/navigation.js | A:routeForHash,progress,publishedAt,cardPageLimits,snapshotChanges | S:旧公开列表哈希归一为个人库，公开详情仍能解析。发布时间兼容秒与毫秒，未知总量不伪造完成。
 view.test.mjs[TU8T]: F:验证路由兼容、展示规则、未知总量与时间边界 | R:code:client/frontend/view.mjs | A:- | S:旧公开列表链接应落入个人库。
 

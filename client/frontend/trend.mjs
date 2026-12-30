@@ -32,7 +32,10 @@ export function trendModel(input) {
   for(const p of points){const last=segments.at(-1)?.at(-1);if(!last||Math.floor(p.at/DAY)-Math.floor(last.at/DAY)>1)segments.push([]);segments.at(-1).push(p);}
   const values=points.map(p=>p.value),low=points.length?Math.min(...values):0,high=points.length?Math.max(...values):0;
   const padding=Math.max((high-low)*.15,Math.abs(high)*.001,1);
-  return {points,segments,min:low-padding,max:high+padding,change:points.length>1?points.at(-1).value-points[0].value:null};
+  // 纵轴表示非负计数，四段等距刻度至少相差 1。净变化仍允许为负。
+  const min=Math.max(0,Math.floor(low-padding));
+  const step=Math.max(1,Math.ceil((high+padding-min)/4));
+  return {points,segments,min,max:min+4*step,change:points.length>1?points.at(-1).value-points[0].value:null};
 }
 
 export function renderTrend(container,input,label='指标变化') {
@@ -46,7 +49,7 @@ export function renderTrend(container,input,label='指标变化') {
   const x=p=>span?left+(p.at-first)/span*plotW:left+plotW/2,y=p=>top+(max-p.value)/(max-min)*plotH;
   const svg=el('svg',{viewBox:`0 0 ${width} ${height}`,role:'img','aria-label':`${label}，${points.length}个真实日采样，净变化${signedNumber(model.change)}`});
   svg.append(el('title',{},`${label}，缺失日期留空。详细值见下方采样表。`));
-  for(let i=0;i<=4;i++){const yy=top+i*plotH/4,value=max-i*(max-min)/4;svg.append(el('line',{x1:left,y1:yy,x2:width-right,y2:yy,class:'trend-grid'}),el('text',{x:left-12,y:yy+4,'text-anchor':'end',class:'trend-label'},compactNumber(Number(value.toPrecision(4)))));}
+  for(let i=0;i<=4;i++){const yy=top+i*plotH/4,value=max-i*(max-min)/4;svg.append(el('line',{x1:left,y1:yy,x2:width-right,y2:yy,class:'trend-grid'}),el('text',{x:left-12,y:yy+4,'text-anchor':'end',class:'trend-label'},compactNumber(value)));}
   const ticks=points.length===1?[points[0]]:[points[0],points[Math.floor((points.length-1)/2)],points.at(-1)];
   for(const p of [...new Set(ticks)])svg.append(el('text',{x:x(p),y:height-12,'text-anchor':'middle',class:'trend-label'},utcDay(p.at).slice(5)));
   for(const segment of segments){if(segment.length>1){const coords=segment.map(p=>`${x(p)},${y(p)}`).join(' ');svg.append(el('polygon',{points:`${x(segment[0])},${top+plotH} ${coords} ${x(segment.at(-1))},${top+plotH}`,class:'trend-area'}),el('polyline',{points:coords,class:'trend-line'}));}if(segment.length===1||points.length<=100)for(const p of segment)svg.append(el('circle',{cx:x(p),cy:y(p),r:3,class:'trend-dot'}));}

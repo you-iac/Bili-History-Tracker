@@ -21,5 +21,12 @@ test('UTC同日保留最新值，未知和无效日期不成为0',()=>{
 });
 test('空数据或单点不生成净增量，固定数值也有可绘制范围',()=>{
   assert.equal(trendModel([]).change,null);assert.equal(trendModel([{at:t,value:2}]).change,null);
-  const constant=trendModel([{at:t,value:0},{at:t+day,value:0}]);assert.equal(constant.change,0);assert(constant.min<0&&constant.max>0);
+  const constant=trendModel([{at:t,value:0},{at:t+day,value:0}]);assert.equal(constant.change,0);assert.equal(constant.min,0);assert(constant.max>=4);
+  const small=trendModel([{at:t,value:1},{at:t+day,value:0}]);
+  assert.equal(small.change,-1);
+  for(const model of [constant,small,trendModel([{at:t,value:37},{at:t+day,value:100}])]){
+    assert(model.min>=0);
+    assert(Number.isInteger((model.max-model.min)/4));
+    assert(model.points.every(p=>p.value>=model.min&&p.value<=model.max));
+  }
 });
