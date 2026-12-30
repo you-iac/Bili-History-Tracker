@@ -91,7 +91,7 @@
 | `published_at` | INTEGER，可空 | 列表排序和游标分页的索引列，不能靠 join 版本表获得 |
 | `duration_seconds` | INTEGER | 时长筛选与展示，体积小 |
 | `view_count` | INTEGER，可空 | 最近一次成功观测的播放量，原地覆盖 |
-| `comment_count` | INTEGER，可空 | 0005 追加；成功视频观测写入当前值，并按 UTC 日记录 `metric_samples` 的 `comment` 采样；读取/展示尚未接入 |
+| `comment_count` | INTEGER，可空 | 0005 追加；成功视频观测写入当前值，并按 UTC 日记录 `metric_samples` 的 `comment` 采样；视频资料直接读取该列，历史曲线读取独立的日采样 |
 | `first_seen_at` | INTEGER | 系统首次成功取得该视频元数据的时间 |
 | `last_observed_at` | INTEGER | 最近一次成功取得该视频元数据的时间；监控调度按它找最久未检查的目标 |
 | `current_hash` | BLOB | 当前**内容指纹**，是“是否需要写版本”的唯一比较依据 |
@@ -598,7 +598,7 @@ PRAGMA user_version;
 
 ### 调度采集窗口
 
-[0005_collection_activity.sql](../backend/internal/storage/migrations/0005_collection_activity.sql) 除新增采集统计表外，还通过 `ALTER TABLE videos ADD COLUMN comment_count INTEGER CHECK (comment_count >= 0)` 增加视频评论数，与 `view_count` 同语义：未知为 `NULL`、真实零为 `0`，不设默认值。评论数采集已接入：成功视频观测写入 `videos.comment_count`，并按 UTC 日写入 `metric_samples` 的 `comment` 采样；读取接口和页面展示尚未实现。并入 0005 是因为该版本还未在真实服务器执行，避免为单列再迭代一个 schema 版本，后续接入不需要新增版本。
+[0005_collection_activity.sql](../backend/internal/storage/migrations/0005_collection_activity.sql) 除新增采集统计表外，还通过 `ALTER TABLE videos ADD COLUMN comment_count INTEGER CHECK (comment_count >= 0)` 增加视频评论数，与 `view_count` 同语义：未知为 `NULL`、真实零为 `0`，不设默认值。评论数采集已接入：成功视频观测写入 `videos.comment_count`，并按 UTC 日写入 `metric_samples` 的 `comment` 采样；读取时将播放和评论分为两条独立序列。并入 0005 是因为该版本还未在真实服务器执行，避免为单列再迭代一个 schema 版本，后续接入不需要新增版本。
 
 同一迁移新增 `collection_activity`，主键为 `(platform, start_at)`，以整点和半点为窗口边界。成功与失败总数按窗口合并，`observed_ms` 表示累计覆盖时长，`success_duration_ms` 累计成功目标的耗时（毫秒，失败目标不计入），平均成功耗时 = `success_duration_ms / success`。积压以同一窗口最近一次采样为末值，峰值取窗口内最大值。随写入保存进程标识，同一窗口里的同进程重试去重，正常重启后的新进程合并各自结果。每平台每天通常产生 48 个窗口。实时 30 秒桶只保存在内存中，现有目标和观测历史不参与回填。
 

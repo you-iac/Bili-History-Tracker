@@ -107,11 +107,11 @@ WHERE c.platform=? AND c.creator_id=?`
 			return r, err
 		}
 	case "video":
-		query = `SELECT v.title,v.view_count,v.current_seq,v.last_observed_at,x.observed_at,x.payload_encoding,
+		query = `SELECT v.title,v.view_count,v.comment_count,v.current_seq,v.last_observed_at,x.observed_at,x.payload_encoding,
 COALESCE(json_extract(x.payload,'$.desc'),''),COALESCE(json_extract(x.payload,'$.pic'),''),v.creator_id,c.name,COALESCE(v.published_at,0)
 FROM videos v JOIN video_versions x ON x.platform=v.platform AND x.video_id=v.video_id AND x.seq=v.current_seq
 JOIN creators c ON c.platform=v.platform AND c.creator_id=v.creator_id WHERE v.platform=? AND v.video_id=?`
-		err := s.db.QueryRowContext(ctx, query, platform, id).Scan(&r.Item.Name, &metric, &r.Item.Seq, &r.Item.ObservedAt, &r.SnapshotAt, &encoding, &r.Description, &r.Item.Cover, &r.Item.OwnerID, &r.Item.OwnerName, &r.Item.PublishedAt)
+		err := s.db.QueryRowContext(ctx, query, platform, id).Scan(&r.Item.Name, &metric, &r.Item.CommentCount, &r.Item.Seq, &r.Item.ObservedAt, &r.SnapshotAt, &encoding, &r.Description, &r.Item.Cover, &r.Item.OwnerID, &r.Item.OwnerName, &r.Item.PublishedAt)
 		if err != nil {
 			return r, err
 		}

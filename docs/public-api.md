@@ -1,5 +1,13 @@
 # 公共接口与管理后台端口
 
+## 视频评论数
+
+视频资料在原有 `metric`（播放量）旁返回 `comment_count`，未知为 `null`，真实零为 `0`。适用于视频目录、详情、已保存资料和批量兜底。仅返回身份和版本的精简目录保持原样。实时视频接口沿用 `view_count` 和 `comment_count`。
+
+`GET /api/metrics/video/{id}` 保留播放的 `points` 和 `truncated`，同时返回 `comments.points` 和 `comments.truncated`。视频详情及历史中的 `metrics`、`POST /api/metrics/batch` 的每个视频项使用同一结构。按各自真实 UTC 日采样升序返回，每条序列独立保留最近 5,000 个点。没有评论采样时返回空数组，缺失日期不补零，按时间戳对齐。作者仍仅返回粉丝采样。
+
+无需新增迁移。可先更新服务端，再更新客户端。旧客户端可忽略新增字段，新客户端连接旧服务端时将缺失字段视为未知。采样只涉及总数，不上传评论正文。
+
 ## 应答协议更新（2026-11-17，已实现）
 
 正常业务统一HTTP200，JSON以ok/code和目标状态区分。完整约定见 [公共JSON应答](public-response.md)，实施与验证见 [计划](../PLANs/archive/2026-11-17-public-json-response.md)；请求错误、内部故障与管理端边界保留。

@@ -11,7 +11,7 @@ import (
 
 const videoContentItem = `SELECT 'video',v.video_id,v.title,v.creator_id,c.name,
 v.view_count,v.current_seq,0,v.first_seen_at,v.last_observed_at,COALESCE(v.published_at,0),1,
-v.view_count,NULL
+v.view_count,NULL,v.comment_count
 FROM videos v JOIN creators c ON c.platform=v.platform AND c.creator_id=v.creator_id
 WHERE v.platform=:platform AND v.video_id=:id`
 
@@ -21,7 +21,7 @@ COALESCE(c.current_profile_seq,0),
 c.first_seen_at,COALESCE(c.last_profile_observed_at,0),
 COALESCE((SELECT MAX(v.published_at) FROM videos v WHERE v.platform=c.platform AND v.creator_id=c.creator_id),0),1,
 (SELECT SUM(v.view_count) FROM videos v WHERE v.platform=c.platform AND v.creator_id=c.creator_id),
-(SELECT COUNT(*) FROM videos v WHERE v.platform=c.platform AND v.creator_id=c.creator_id AND v.published_at>=:since AND v.published_at<=:now)
+(SELECT COUNT(*) FROM videos v WHERE v.platform=c.platform AND v.creator_id=c.creator_id AND v.published_at>=:since AND v.published_at<=:now),NULL
 FROM creators c WHERE c.platform=:platform AND c.creator_id=:id`
 
 // contentQuery 不接收外部 SQL；只在两种固定投影中选择，窗口使用目标主键前缀。
@@ -32,7 +32,7 @@ func contentQuery(kind string) (string, error) {
 	} else if kind != "video" {
 		return "", errors.New("invalid content kind")
 	}
-	return `WITH items(kind,id,name,owner_id,owner_name,metric,seq,video_count,first_seen,observed,published,recorded,video_views,recent_videos) AS (` + item + `),
+	return `WITH items(kind,id,name,owner_id,owner_name,metric,seq,video_count,first_seen,observed,published,recorded,video_views,recent_videos,comment_count) AS (` + item + `),
 windows AS (
 SELECT subject_type,subject_id,metric,MIN(sampled_at) first_at,MAX(sampled_at) last_at,COUNT(*) samples
 FROM metric_samples WHERE platform=:platform AND subject_type=:kind AND subject_id=:id

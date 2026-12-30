@@ -102,6 +102,7 @@ type CreatorVideo struct {
 	CoverURL        string     `json:"cover_url,omitempty"`
 	DurationSeconds *int64     `json:"duration_seconds,omitempty"`
 	ViewCount       *int64     `json:"view_count"`
+	CommentCount    *int64     `json:"comment_count"`
 }
 
 // CreatorVideoPage 是平台当前可发现的视频页。空 Items 不表示结束；只有
