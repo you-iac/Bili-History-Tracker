@@ -33,9 +33,12 @@ export function renderCards({container,data,kind,publicMode,button,images,onAdd,
     const title=node('a',item?.name||follow.id,'entity-title');title.href=href;
     if(external){title.target='_blank';title.rel='noopener noreferrer';}
     const identity=node('p',(creator?'UID ':'')+follow.id+(item?.owner_name?' · '+item.owner_name:''),'entity-id');
-    const basic=node('p',compactNumber(item?.metric)+(creator?' 粉丝':' 播放'),'entity-basic');
+    const basic=node('p',compactNumber(item?.metric)+(creator?' 粉丝':` 播放 · ${compactNumber(item?.comment_count)} 评论`),'entity-basic');
     const stats=node('div',null,'entity-numbers');
-    for(const [value,label,signed] of [[item?.metric,creator?'粉丝':'播放',false],[item?.growth,'近7日变化',true]]) {
+    const numbers=[[item?.metric,creator?'粉丝':'播放',false]];
+    if(!creator)numbers.push([item?.comment_count,'评论',false]);
+    numbers.push([item?.growth,creator?'近7日变化':'7日播放变化',true]);
+    for(const [value,label,signed] of numbers) {
       const cell=node('div'),strong=node('strong',signed?signedNumber(value):compactNumber(value),signed?(value>0?'positive':value<0?'negative':''):'');
       strong.title=Number.isFinite(value)?value.toLocaleString('zh-CN'):'暂无数据';cell.append(strong,node('span',label));stats.append(cell);
     }

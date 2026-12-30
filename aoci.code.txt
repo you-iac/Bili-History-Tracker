@@ -102,7 +102,7 @@ scheduler.html[FU6T]: F:声明配额控制面板：模式、配额与需求积�
 ===/<repository>/backend/internal/publicview/templates/===
 availability.html[FU5T]: F:呈现视频异常分类、最近观测与成功失败时间、连续失败数及独立分页 | R:code:backend/internal/publicview/data.go,code:backend/internal/publicview/assets/navigation.js | A:availability模板、section-status与pager子模板调用 | S:空态只表示当前分类无记录；页面明确观测异常不等于已删除，状态会在成功采集后更新，标题链接进入只读站内详情。
 creators.html[EU5T]: F:渲染公开作者目录，提供昵称或 UID 搜索、粉丝与涨粉排序、资料待补全提示及分页 | R:code:backend/internal/publicview/data.go,code:backend/internal/publicview/sections.go | A:creators | S:未知计数保持为空，涨粉排行要求至少两个有效日采样；搜索表单保留其他区块的分页与筛选参数
-detail.html[EU6T]: F:提供公开作者或视频详情外壳，挂载资料、指标、版本续页、快照与上一版本比较的展示容器 | R:code:backend/internal/publicview/details.go,code:backend/internal/publicview/assets/detail.mjs | A:detail | S:服务端只填标识与静态链接，资料依赖 JavaScript 读取；指标注明真实 UTC 日采样，原始快照默认收起，首次记录作为比较基线
+detail.html[EU6T]: F:挂载公开详情资料、视频双计数与趋势选择、版本和快照比较控件 | R:code:backend/internal/publicview/details.go,code:backend/internal/publicview/assets/detail.mjs | A:detail | S:仅视频有评论与趋势选择器。静态外壳不含业务资料，快照按需读取。
 overview.html[EU6T]: F:组装公开总览的记录概况、累计规模、作者、更新和访问情况区块，定义通用分页与局部加载状态模板 | R:code:backend/internal/publicview/server.go,code:backend/internal/publicview/data.go,code:backend/internal/publicview/assets/navigation.js | A:overview,pager,section-status | S:总览保留服务端表格与完整分页链接，无脚本也可浏览；累计规模基于本站已保存内容，首次收录不计内容更新，局部失败状态有独立重试与重新打开入口
 updates.html[EU5T]: F:展示公开总览近7日内容版本变化列表，包含对象链接、观测时间、版本号及独立分页和局部状态 | R:code:backend/internal/publicview/data.go,code:backend/internal/publicview/sections.go | A:updates | S:首次收录不算内容变化；列表展示本站发现变化的观测记录
 
@@ -150,7 +150,7 @@ targets.go[EN8S]: F:接纳单目标或按位置截断的批量跟踪申请，输
 README.md[SU5T]: F:说明公开只读总览与详情的职责、读取投影、片段导航、共享资源及测试入口 | R:code:backend/internal/publicview/server.go,code:backend/internal/publicview/details.go,code:docs/public-overview.md,code:docs/public-details.md | A:模块协作图、只读边界、构建资源依赖、回归导航 | S:构建需完整仓库中的client本地模块，运行资源全部嵌入；Reader只有本地读取能力，不能接入tracker、写接口或上游客户端。
 chart_test.cjs[TU4T]: F:回归累计收录图的有效采样过滤、排序与UTC日缺口分段 | R:code:backend/internal/publicview/assets/overview.js | A:真实零值与未知过滤测试、输入不变测试、日缺口与单点测试 | S:缺失、负数及非有限值不得当作零，跨日缺口不得连线。
 data.go[AU7M]: F:把storage只读结果投影为公开总览，规范查询、分类、分页和站内详情链接，并按reader返回的实际页码生成翻页链接 | R:code:backend/internal/publicview/server.go,code:backend/internal/publicview/sections.go,code:backend/internal/publicview/details.go,code:backend/internal/storage/dashboard.go | A:parseQuery,read,readCreators,readUpdates,readIssues,decorate | S:页码以 reader 返回的 Page 为准，URL 参数只保留筛选与其他列表状态；缓存只存模块数据，渲染时用本次完整参数重建链接；搜索不超 80 字符，图片仅平台域名 HTTPS。
-detail_test.mjs[TU5T]: F:回归公开详情GET与业务码、独立超时取消、共享稳定字段差异、图片白名单和BFCache恢复重发 | R:code:backend/internal/publicview/assets/detail.mjs,code:client/frontend/view.mjs | A:GET与业务限流测试、超时及外部取消测试、稳定字段比较与图片测试 | S:HTTP200限流须失败；fetch永不完成仍按截止收尾；计数变化不伪造内容变化；BFCache恢复只重发未完成读取并保留参数。
+detail_test.mjs[TU5T]: F:验证公开详情读取与取消、评论零值和本地切换、快照比较及页面恢复行为 | R:code:backend/internal/publicview/assets/detail.mjs,code:client/frontend/view.mjs | A:- | S:业务限流须识别，切换评论不额外请求，恢复须保留原窗口和版本游标。
 details.go[EU7T]: F:组装公开详情静态外壳、共享纯展示资源及受限返回总览链接 | R:code:backend/internal/publicview/server.go,code:backend/internal/publicview/assets/detail.mjs,code:client/frontend/assets.go | A:detailAssets,detailURL,returnURL,ServeDetail | S:只嵌入ReadOnlyFiles的view/trend与本模块编排，固定相对导入改为同摘要目录；from只允许本地根路径且查询通过白名单。目标ID由publicapi先校验，本入口不读取资料或发起采集。
 format.go[CU4T]: F:为公开模板提供数字、正负增长、时间及目标类型格式化函数 | R:code:backend/internal/publicview/server.go,code:backend/internal/publicview/data.go | A:integer,exact,compact,signed,clock,functions | S:nil指标显示未知或样本不足，真实零值保留；显示时刻为北京时间，utcDate保留UTC采样日期。
 navigation_test.cjs[TU5S]: F:回归片段导航的跨模块参数、旧请求隔离、已挂载列表复用、响应校验与独立截止时间 | R:code:backend/internal/publicview/assets/navigation.js | A:参数合并与搜索测试、token隔离测试、GET及响应校验测试、超时取消测试 | S:同模块旧请求取消不得影响其他模块；已挂载同状态时不得重复请求；HTTP200限流JSON拒绝，即使fetch不响应abort也需结束等待。
@@ -158,8 +158,8 @@ sections.go[EU7T]: F:按白名单独立读取并渲染作者、近期更新和�
 server.go[AU8M]: F:以只读Reader组装公开模板与摘要静态资源，提供有界缓存、并发合并和整页渲染 | R:code:backend/internal/publicview/data.go,code:backend/internal/publicview/sections.go,code:backend/internal/publicview/details.go,code:backend/internal/publicapi/server.go | A:Reader,New,IsAsset,ServeAsset,ServeHTTP,loadSection | S:全页及片段共享32项10秒缓存和单一读取门；同键合并，leader取消后仍有效的follower使用自身剩余预算重试。HTML读取限8秒且no-store，静态资源精确白名单且immutable；Reader禁止采集及写入副作用。
 
 ===/<repository>/backend/internal/publicview/assets/===
-detail.css[FU4T]: F:布局公开详情资料卡、趋势、版本按钮与内容差异，并适配手机宽度 | R:code:backend/internal/publicview/assets/detail.mjs,code:client/frontend/trend.mjs | A:detail-hero、detail-chart、trend-*、detail-versions、content-change样式 | S:700px以下版本列表改单列并重排资料卡；共享trend类名必须与复用的趋势绘图模块保持一致。
-detail.mjs[AU7T]: F:编排公开详情资料、趋势、版本分页与按需快照，复用Agent纯展示模块，并在BFCache恢复时重发被中断的读取 | R:code:backend/internal/publicview/details.go,code:client/frontend/view.mjs,code:client/frontend/trend.mjs,code:backend/internal/publicapi/detail_sources.go | A:readJSON,imageURL,saved,history,loadVersions,snapshot | S:只发GET并校验业务码；8秒独立截止不依赖fetch取消，同区域token拒绝旧响应。进入BFCache时中止读取，恢复只重发未完成请求并保留参数；首屏不取快照，图片限平台域名并强制HTTPS。
+detail.css[FU4T]: F:布局公开详情的资料卡、趋势、版本与内容差异，窄屏允许多项计数折行 | R:code:backend/internal/publicview/assets/detail.mjs,code:client/frontend/trend.mjs | A:- | S:共享趋势样式须与 Agent 绘图模块类名一致。
+detail.mjs[AU7T]: F:编排公开资料、播放或评论趋势切换、版本翻页和快照读取，在页面缓存恢复时续读 | R:code:backend/internal/publicview/details.go,code:client/frontend/trend.mjs,code:backend/internal/publicapi/detail_sources.go | A:readJSON,imageURL,saved,history,loadVersions,snapshot | S:仅 GET 且核对业务码，独立8秒截止。切指标只重绘，换窗口才重读历史。恢复只重发中断的原请求，同区旧响应无效，图片仅平台 HTTPS。
 navigation.js[AU7S]: F:以同源GET片段独立更新三个列表，合并URL状态并恢复浏览历史、焦点和滚动；已挂载相同状态时取消旧请求并直接复用列表 | R:code:backend/internal/publicview/sections.go,code:backend/internal/publicview/assets/overview.js,code:backend/internal/publicview/navigation_test.cjs | A:changeURL,createRequests,fetchSection,withDeadline,load,navigate | S:旧链接只贡献本次操作参数；同状态复用已挂载列表时取消上一轮请求并清空反馈，同模块旧响应失效。HTTP200限流JSON不能插为HTML；8秒独立截止，滚动History每500ms节流。
 overview.css[FU4T]: F:定义公开总览的浅色卡片、统计排行、异常表格、导航反馈及响应布局 | R:code:backend/internal/publicview/assets/navigation.js,code:backend/internal/publicview/templates/availability.html | A:topbar、stats、overview-grid、issue-table、section-status及媒体查询 | S:600px以下异常表格改为标签卡片；prefers-reduced-motion禁用平滑滚动与悬浮位移，模块反馈预留高度并保留旧内容。
 overview.js[AU5T]: F:绘制累计收录的真实日采样图，并在初始页面及片段替换后绑定头像失败回退 | R:code:backend/internal/publicview/assets/navigation.js,code:backend/internal/publicview/chart_test.cjs | A:points,segments,draw,images | S:只保留有限且非负的值，真实零值有效；超过一个UTC日的缺口分段且单点保留，不补造样本。图片失败隐藏后露出占位，脚本不参与网络查询。
@@ -305,26 +305,26 @@ README.md[SU6T]: F:说明浏览器工作台、个人库与添加关注搜索模�
 app.css[FU7T]: F:定义本地工作台的侧栏、总览、统计卡片与设置版式及响应式断点 | R:code:client/frontend/index.html | A:- | S:不依赖外部字体或组件；1150、850、700 像素三档断点；减少动效偏好下禁用过渡
 app.js[EU8S]: F:前端入口：向同源 Agent 交换会话、提交与清除 Cookie、轮询扫描进度并处理取消、分页与导出 | R:code:client/frontend/library.js,code:client/frontend/history.js,code:client/frontend/view.mjs,code:client/frontend/navigation.js | A:request,connect | S:只向同源 Agent 发起请求；Cookie 与连接密钥不写入浏览器存储；页面关闭不取消已接收任务
 assets.go[FV8T]: F:嵌入含关注搜索的整套工作台，并为服务器单独导出只读展示资源 | R:code:client/frontend/index.html,code:client/frontend/follow-search.js,code:client/frontend/view.mjs,code:client/frontend/trend.mjs | A:Files,ReadOnlyFiles | S:只读白名单仅含 view 与 trend，无会话、关注或发现控制器，无需 Node 构建。
-cards.js[EU7T]: F:共用 UP 与视频卡片、横排资料和图片占位，密度决定展示层级 | R:code:client/frontend/view.mjs,code:client/frontend/images.js | A:renderCards,renderEntityRow,cardStatus | S:管理只改变本地关注，不写服务器；卡片不显示采集与跟踪状态；缺失封面使用统一占位回退
-catalog.css[FU6M]: F:定义个人库密度、详情趋势、历史及关注对话框搜索面板布局 | R:code:client/frontend/cards.js,code:client/frontend/follow-search.js | A:- | S:观看历史独立分层以免密度隐藏时间，服务器搜索列表独立滚动。
+cards.js[EU7T]: F:渲染共用作者与视频卡片、横排资料及图片占位，视频卡同时列出播放与评论 | R:code:client/frontend/view.mjs,code:client/frontend/images.js | A:renderCards,renderEntityRow,cardStatus | S:视频七日变化只指播放。密度切换不改变数据，管理只操作本地关注。
+catalog.css[FU6M]: F:布局多密度个人库卡片、详情趋势、历史与服务器搜索面板，视频统计支持三列 | R:code:client/frontend/cards.js,code:client/frontend/detail.js,code:client/frontend/follow-search.js | A:- | S:紧凑密度只显示基本指标，历史时间独立分层，详情计数与选择器可折行。
 creator-videos.js[AU8S]: F:在 UP 详情内查看已关注与未关注投稿，执行扫描和每页最多 10 项的串行批量关注 | R:code:client/frontend/cards.js,code:client/frontend/view.mjs,code:client/frontend/detail.js | A:initCreatorVideos | S:请求代际隔离切换的 UP；批量仅确认成功后移除卡片，失败项保留并可随本页重试；排序在 Agent 对完整已获取集合应用
 creator-videos.test.mjs[TU6T]: F:验证 UP 详情内批量关注的串行提交、尾项续传、失败卡片保留与迟到应答隔离 | R:code:client/frontend/creator-videos.js | A:- | S:用最小 DOM 桩，不发起真实网络请求
 detail-sources.mjs[AD7T]: F:独立读取作者当前资料与历史，缓存先展示且旧缓存不覆盖新结果 | R:code:client/frontend/detail.js,code:client/frontend/view.mjs | A:readCreatorSources | S:不加载版本或视频摘要；资料与历史局部失败互不影响
 detail-sources.test.mjs[TD7T]: F:验证作者首屏只读缓存与当前资料历史、缓存竞态与资料历史局部失败 | R:code:client/frontend/detail-sources.mjs | A:- | S:api 桩控制完成顺序，断言请求路径与错误分片
-detail.js[AU8S]: F:编排作者当前资料、服务器历史与按需快照对比以及兼容视频详情 | R:code:client/frontend/detail-sources.mjs,code:client/frontend/trend.mjs,code:client/frontend/creator-videos.js | A:initDetail | S:切换路由使旧请求失效，旧公开详情返回对应个人库。作者当前资料和历史局部失败独立。
+detail.js[AU8S]: F:展示分来源作者详情及视频双计数，按选中指标重绘趋势、净变化与采样表 | R:code:client/frontend/detail-sources.mjs,code:client/frontend/trend.mjs,code:client/frontend/creator-videos.js | A:initDetail | S:视频切换指标不读网络，缩放保留选项，切目标重置。作者资料历史独立失败，版本和快照按需且隔离旧响应。
 follow-search.js[EU7T]: F:在添加关注对话框查询服务器已有记录，翻页并按本地状态提供显式关注 | R:code:client/frontend/library.js,code:client/agent/internal/httpapi/library.go | A:initFollowSearch | S:打开和空输入不查询。改词、关闭、切服会取消请求并隔离迟到结果，选中才添加。
 follow-search.test.mjs[TU6T]: F:用模拟 DOM 和可控请求验证搜索触发、翻页、关注按钮与过期响应隔离 | R:code:client/frontend/follow-search.js | A:- | S:断言空条件零调用，关闭和切服后旧结果不可替换新列表。
 history.js[AU7S]: F:在会话就绪后先读本地缓存并自动同步观看历史，支持未关注筛选、翻页与显式关注 | R:code:client/frontend/images.js,code:client/frontend/view.mjs | A:initHistory | S:筛选与翻页不重复请求平台；卡片大小偏好与库共用；关注必须由用户显式触发
 history.test.mjs[TU6S]: F:用最小 DOM 验证历史页的会话门禁、自动同步、并发读取与显式关注 | R:code:client/frontend/history.js | A:- | S:不模拟网络副作用，api 桩分别控制缓存与平台请求的完成顺序
 images.js[IS7T]: F:从受保护的 Agent 接口解析图片地址，对可见区域懒加载并限制并发元数据请求 | R:code:client/agent/internal/remote/image.go | A:safeImageURL,snapshotImageURL,initImages | S:只允许 hdslb.com 与 biliimg.com 的 http(s) 地址，拒绝凭据、端口和换行；最多 4 个并发元数据请求；失败保留占位
 images.test.mjs[TS7T]: F:验证图片地址来源边界与快照解析，避免动态图片变成任意 URL 加载器 | R:code:client/frontend/images.js | A:- | S:覆盖伪装子域名、凭据、端口与本地协议拒绝用例
-index.html[FU7T]: F:声明本地工作台导航、个人库、添加与搜索对话框、详情和设置页面结构 | R:code:client/frontend/app.js,code:client/frontend/follow-search.js | A:- | S:库筛选和服务器搜索各有表单，连接密钥用密码输入框，脚本按模块加载。
+index.html[FU7T]: F:定义工作台侧栏、个人库与关注对话框、双指标视频详情、历史与设置结构 | R:code:client/frontend/app.js,code:client/frontend/detail.js,code:client/frontend/follow-search.js | A:- | S:库内筛选与服务器搜索表单分离，趋势指标和时间窗口独立选择。密钥用密码框。
 library.js[AU8S]: F:协调个人库分页筛选、总览计数、添加关注对话框、设置及独立详情导航 | R:code:client/frontend/follow-search.js,code:client/frontend/cards.js,code:client/frontend/detail.js,code:client/frontend/navigation.js | A:initLibrary | S:远程请求经同源 Agent，库只读本地关注，总览刷新请求 summary=1。编辑和弹框期间避免定时重绘列表。
 navigation.js[EU6T]: F:管理白名单哈希路由、侧栏标题与移动端菜单，页面切换不终止后台任务 | R:code:client/frontend/view.mjs,code:client/frontend/index.html | A:initNavigation | S:移动端展开时侧栏外内容 inert；未知片段与启动密钥不得成为页面
 new-uploads.js[AU7S]: F:按 UP 展示本地新投稿候选，展开时独立分页视频并复用库的横排资料与图片 | R:code:client/frontend/cards.js,code:client/frontend/images.js,code:client/frontend/view.mjs | A:initNewUploads | S:展开状态在轮询时保留；查询、离开或关闭后的旧请求不能覆盖当前视图；子列表每页 5 条
 new-uploads.test.mjs[TU6S]: F:验证新投稿页的折叠、局部分页、轮询保留与迟到响应隔离 | R:code:client/frontend/new-uploads.js | A:- | S:图片加载另有浏览器验收，不在本测试覆盖
-trend.mjs[KA7T]: F:把带时间戳的采样聚合为 UTC 日趋势，绘制断线与净变化 | R:code:client/frontend/view.mjs | A:trendModel,renderTrend | S:缺失日期断线不插值，未知不当作 0；同日只保留最新值
-trend.test.mjs[TA7T]: F:验证 UTC 采样去重、缺口断线与净变化，避免趋势图补造数据 | R:code:client/frontend/trend.mjs | A:- | S:-
+trend.mjs[KA7T]: F:为双端选择指标、归并 UTC 日采样并渲染真实缺口的趋势与精确采样表 | R:code:client/frontend/view.mjs,code:client/frontend/detail.js,code:backend/internal/publicview/assets/detail.mjs | A:selectTrend,trendModel,renderTrend,renderSamples | S:评论缺失不回退播放，作者仅粉丝。非负有效点按日取最新，缺口断线，净变化可负。
+trend.test.mjs[TA7T]: F:验证双指标隔离、旧数据兼容、日采样去重与缺口、异常值过滤及净变化 | R:code:client/frontend/trend.mjs | A:- | S:真实零保留，空或单点不推断净变化。
 view.mjs[CU8T]: F:提供哈希路由、卡片分页、进度与数值时间展示、快照变化等纯函数 | R:code:client/frontend/cards.js,code:client/frontend/detail.js,code:client/frontend/navigation.js | A:routeForHash,progress,publishedAt,cardPageLimits,snapshotChanges | S:旧公开列表哈希归一为个人库，公开详情仍能解析。发布时间兼容秒与毫秒，未知总量不伪造完成。
 view.test.mjs[TU8T]: F:验证路由兼容、展示规则、未知总量与时间边界 | R:code:client/frontend/view.mjs | A:- | S:旧公开列表链接应落入个人库。
 
@@ -332,7 +332,7 @@ view.test.mjs[TU8T]: F:验证路由兼容、展示规则、未知总量与时间
 PRD.md[SG7L]: F:记录视频历史追踪平台的产品需求：背景、目标角色、功能需求、非功能约束与阶段规划 | R:code:docs/architecture.md | A:- | S:文档状态为需求与设计，各项能力不代表均已实现；公共服务器不要求用户账户
 architecture.md[SG9L]: F:维护系统架构、调度与数据库边界、个人库和服务器记录搜索等模块及测试导航 | R:code:docs/PRD.md,code:docs/database.md,code:client/frontend/follow-search.js,code:client/agent/internal/httpapi/library.go | A:- | S:相对链接从 docs 出发，模块注释反向引用本文。个人库仅筛本地，添加框按需查已有记录。
 client-batch-follow.md[SU8T]: F:说明关注本页的串行分批确认链路：页面固定当前页、每请求最多 10 项、远端确认后才保存 | R:code:client/agent/internal/library/batch.go,code:client/agent/internal/httpapi/batch.go,code:client/frontend/creator-videos.js | A:- | S:服务器仍同步逐项校验平台资料，不承诺全部请求在固定时间内完成；失败项保留在未关注列表
-client-catalog.md[SU8S]: F:说明个人库与投稿卡片的密度、数据来源、排序、添加关注搜索及详情导航 | R:code:client/frontend/cards.js,code:client/frontend/follow-search.js,code:docs/client-detail-data-sources.md | A:- | S:非空关键词搜索只读服务器记录，不补查平台。旧公开目录协议保留，筛选排序先于分页，旧详情回个人库。
+client-catalog.md[SU8S]: F:说明个人库、视频评论和播放、双趋势、投稿卡片及添加关注搜索的来源与交互 | R:code:client/frontend/cards.js,code:client/frontend/trend.mjs,code:client/frontend/follow-search.js | A:- | S:视频七日变化沿用播放，旧服务无评论历史展示无采样。搜索只读已有记录，筛选排序先于分页。
 client-data-management.md[SD7T]: F:设计本地档案的数据管理与用户自选云盘：归属、导入导出、备份恢复与公共服务器边界 | R:code:docs/client-library.md,code:docs/client-workspace.md | A:- | S:数据管理与云盘仍为需求设计、未实现；公共服务器不接收私人档案、云盘凭据或备份，也不参与恢复
 client-detail-data-sources.md[SD8S]: F:定义作者详情的取数来源与服务器回退：平台当前资料、服务器历史与记录版本、失败时的最后保存资料 | R:code:client/agent/internal/library/detail_sources.go,code:client/agent/internal/remote/detail_sources.go,code:docs/local-first-metadata.md | A:- | S:服务器资料是历史观测，不能称为平台实时资料；平台查询失败不能判定目标已删除；版本与对比按需加载
 client-discovery.md[SI7S]: F:说明本地 Cookie 导入、账号验证、UP 投稿分页扫描与取消导出的范围、边界与本地 API | R:code:client/agent/internal/scanner/service.go,code:client/agent/internal/bilibili/client.go | A:- | S:扫描不接入服务器、不建立关注、不下载媒体与评论；合作视频保留在该 UP 列表内，不按响应作者过滤
@@ -352,7 +352,7 @@ performance-analysis-2026-11-18.md[SP6S]: F:记录优化前的 UP 详情吞吐�
 performance-detail-optimization-2026-11-19.md[SP6T]: F:记录详情读取优化的本机、浏览器桩与 VM 32 并发对照，以及各项查询预算证据 | R:code:docs/client-detail-data-sources.md,code:docs/performance-profiling.md | A:- | S:浏览器桩不代表真实 B站或实际 VM 验收；剩余验收项见实施任务
 performance-profiling.md[SO7S]: F:说明服务端 pprof 的启用方式、采集口径、数据隔离与火焰图使用边界 | R:code:docs/performance-analysis-2026-11-18.md,code:docs/architecture.md | A:- | S:GDB 不能提供已结束压测的 CPU 火焰图；剖析配置与路由需与生产隔离
 public-api.md[SN8S]: F:说明公共接口与管理端分工、业务应答、视频评论当前值和日序列兼容协议 | R:code:backend/internal/publicapi/client_history.go,code:backend/internal/publicapi/read.go,code:docs/public-response.md | A:- | S:HTTP 200 仍需核对 ok/code。metric 与 points 保留播放语义，comment_count 可空，comments 独立截断。先升级服务端，无新增迁移。
-public-details.md[SN7T]: F:说明公开只读详情的路由、复用的展示资源与不访问上游不写库的加载约束 | R:code:client/frontend/assets.go,code:docs/public-overview.md | A:- | S:详情不提供关注、发现、导入或管理操作；读取不访问上游、不写库
+public-details.md[SN7T]: F:记录公开详情路由、共享展示模块、双计数与独立趋势的只读加载方式 | R:code:client/frontend/assets.go,code:backend/internal/publicview/assets/detail.mjs | A:- | S:只读已有记录，切指标不新增请求，换时间范围失败保留上次结果，快照按需读取。
 public-overview.md[SN8S]: F:说明 8181 公开只读总览的数据口径、页面能力与实现模块 | R:code:docs/public-details.md,code:docs/public-api.md | A:- | S:公开页不提供添加、取消跟踪、间隔设置、手动采集、日志或导入；只读约束只针对网页，客户端 POST 接口仍存在
 public-response.md[SN8T]: F:定义公共 JSON 应答的 ok/code 语义、HTTP 状态保留范围与 Agent 关注核对规则 | R:code:docs/public-api.md,code:client/agent/internal/library/reconciliation.go | A:- | S:HTTP 200 不代表业务成功；参数、体积、来源、媒体类型与未知路由保留 400/413/403/415/404/405，内部故障保留 500
 request-stages.md[SR8S]: F:定义跟踪申请的四阶段预算、各阶段失败边界与部分提交后的核对要求 | R:code:backend/internal/tracker/request.go,code:backend/internal/tracker/request_policy.go,code:docs/public-response.md | A:- | S:整次申请没有跨上游、资料、指标与任务的统一事务；已提交的资料或任务不因后续阶段失败而被删除

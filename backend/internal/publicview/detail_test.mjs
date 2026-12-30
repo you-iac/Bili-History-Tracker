@@ -40,10 +40,15 @@ test('从浏览器缓存恢复时只重发被取消的请求并保留原参数',
  lifecycle('pageshow',false);
  await flush();
  assert.deepEqual(calls.map(c=>c.url),[base+'/saved',base+'?days=30',base+'/versions']);
- calls[0].resolve(Response.json({ok:true,item:{name:'已加载'}}));
+ calls[0].resolve(Response.json({ok:true,item:{name:'已加载',metric:39,comment_count:0}}));
  calls[2].resolve(Response.json({ok:true,items:[{seq:9}],has_more:true,next_before:9}));
  await flush();
  assert.equal(get('detail-name').textContent,'已加载');
+ assert.equal(get('detail-comments').textContent,'0');
+ get('detail-series').value='comments';
+ get('detail-series').dispatchEvent(new Event('change'));
+ assert.equal(get('detail-chart-title').textContent,'评论数变化');
+ assert.equal(calls.length,3);
  assert.equal(retries.saved.disabled,false);
  get('detail-days').value='90';
  get('detail-days').dispatchEvent(new Event('change'));

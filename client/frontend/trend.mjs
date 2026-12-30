@@ -1,10 +1,33 @@
 // trend.mjs 绘制真实UTC日采样；缺失日期断线，不插值，不把未知当作0。见 docs/client-catalog.md。
 import {compactNumber, signedNumber, utcDay} from './view.mjs';
 
+// 切换指标复用同一窗口的响应。缺少评论时保持空序列，避免误把播放点标成评论。
+export function selectTrend(kind,metrics,selection) {
+  const comments=kind==='video'&&selection==='comments';
+  const series=comments?metrics?.comments:metrics;
+  return {label:kind==='creator'?'粉丝数':comments?'评论数':'播放量',
+    points:Array.isArray(series?.points)?series.points:[],truncated:Boolean(series?.truncated)};
+}
+
+// 表格与图使用同一份去重后的 UTC 日采样。
+export function renderSamples(container,points) {
+  const rows=document.createDocumentFragment();
+  for(const p of points){
+    const row=document.createElement('tr'),date=document.createElement('td'),value=document.createElement('td');
+    date.textContent=utcDay(p.at);value.textContent=p.value.toLocaleString('zh-CN');
+    row.append(date,value);rows.append(row);
+  }
+  if(!points.length){
+    const row=document.createElement('tr'),cell=document.createElement('td');
+    cell.textContent='暂无真实日采样。';cell.colSpan=2;row.append(cell);rows.append(row);
+  }
+  container.replaceChildren(rows);
+}
+
 const DAY=86400000;
 export function trendModel(input) {
   const daily=new Map();
-  for(const p of (input||[]).filter(p=>Number.isFinite(p.at)&&p.at>0&&Number.isFinite(p.value)).sort((a,b)=>a.at-b.at)) daily.set(Math.floor(p.at/DAY),{at:p.at,value:p.value});
+  for(const p of (input||[]).filter(p=>Number.isFinite(p?.at)&&p.at>0&&p.at<=8640000000000000&&Number.isFinite(p.value)&&p.value>=0).sort((a,b)=>a.at-b.at)) daily.set(Math.floor(p.at/DAY),{at:p.at,value:p.value});
   const points=[...daily.values()],segments=[];
   for(const p of points){const last=segments.at(-1)?.at(-1);if(!last||Math.floor(p.at/DAY)-Math.floor(last.at/DAY)>1)segments.push([]);segments.at(-1).push(p);}
   const values=points.map(p=>p.value),low=points.length?Math.min(...values):0,high=points.length?Math.max(...values):0;
