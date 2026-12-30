@@ -4,7 +4,7 @@
 .gitattributes[FV7T]: F:统一文本检出的LF换行并保留二进制自动识别 | R:- | A:- | S:AOCI按原始字节建立基线；跨平台换行改写会把整个工作树误判为陈旧。
 .gitignore[FV5T]: F:排除本机构建产物、缓存、数据库与 SQLite 旁路文件、机器绑定的主机集成目录 | R:- | A:- | S:backend 与 client 的 data、SQLite 旁路文件及 .dsh 不入库；缺忽略规则会把私人数据或本机插件提交
 AGENTS.md[SG9S]: F:规定仓库验证、分支授权、文档图示、计划归档、协作署名及AOCI治理流程 | R:code:PLANs/README.md,code:docs/architecture.md | A:- | S:提交推送部署沿用当前会话授权而非流程自动授权；验证用隔离数据。完成计划须保留原正文并修正归档链接。AOCI语义必须由模型基于当前绑定证据创作，机器合同与实时Guide优先于静态手册。
-README.md[SG7S]: F:介绍历史追踪服务、本地 Agent 与观察台的能力、启动配置、schema 5 数据模型及公共接口 | R:code:backend/cmd/server/main.go,code:client/README.md,code:docs/architecture.md,code:docs/public-api.md | A:- | S:迁移已到 schema 5，配额参数只在进程内；关注作者不自动关注视频，发现不携带登录 Cookie
+README.md[SG7S]: F:说明服务端和 Agent 启动配置、schema 5、视频播放与评论双指标及公开接口 | R:code:backend/cmd/server/main.go,code:client/README.md,code:docs/public-api.md,code:docs/database.md | A:- | S:播放字段兼容旧接口，计数不产生内容版本。配额只驻留进程，关注作者不自动跟踪视频。
 
 ===/<repository>/PLANs/===
 2026-11-07-data-fingerprint.md[SD5T]: F:规划把B站字段投影和内容指纹职责从存储移到适配器，当前待实施 | R:code:backend/internal/storage/fingerprint.go | A:- | S:统计数和图片URL参数变化不能制造内容版本；迁移须处理旧指纹兼容。
@@ -345,7 +345,7 @@ client-ux-feedback.md[SU4T]: F:保存用户对侧栏工作台的需求原文：�
 client-windows-tray.md[SV8S]: F:说明 Windows 单文件托盘客户端的构建、默认数据目录、单实例唤醒与退出方式 | R:code:client/build-windows.ps1,code:client/agent/internal/desktop/doc.go | A:- | S:桌面数据默认在 LOCALAPPDATA 下的 data 与 logs；重复运行只唤醒已有实例；关闭网页不停止本机任务
 client-workspace.md[SU8S]: F:说明工作台页面、哈希兼容、服务器按需搜索、关注提交及目录设置 | R:code:client/frontend/library.js,code:client/frontend/follow-search.js,code:client/agent/README.md | A:- | S:总览显示已有库总数和公开页链接，服务器跟踪不等于个人关注，目录切换不是完整备份。
 dashboard.md[SO8S]: F:说明观察台页面、视频双指标趋势、只读统计口径及管理命令 | R:code:backend/internal/admin/pages.go,code:backend/internal/storage/dashboard.go,code:docs/database.md | A:- | S:常规页面只读本地。曲线分别截断，切换指标沿用当前窗口，视频全期摘要仍按播放。平台视频发现不自行添加关注。
-database.md[SD9L]: F:定义当前资料、内容版本、日采样及迁移，区分当前评论数与历史曲线 | R:code:backend/internal/storage/migrations/0005_collection_activity.sql,code:backend/internal/storage/repo.go,code:backend/internal/storage/dashboard.go | A:- | S:schema 5 中未知评论保留 NULL，真实零有效。播放和评论分别采样，计数不产生内容版本，过滤格式不作为数据库版本。
+database.md[SD9L]: F:定义当前资料、内容版本与日指标结构及迁移历史，说明保存资料与采样的写入顺序 | R:code:backend/internal/storage/repo.go,code:backend/internal/tracker/ingest.go,code:backend/internal/storage/migrations/0005_collection_activity.sql | A:- | S:schema 5 保留可空评论数。采样与当前资料分开提交，缺失计数跳过采样且不清除已有点。评论与播放各自按 UTC 日覆盖，纯计数变化不新增内容版本。
 detail-query-performance.md[SP7T]: F:记录详情查询优化与双库列表的本地测量证据、改动与剩余问题 | R:code:docs/local-first-metadata.md,code:docs/performance-analysis-2026-11-18.md | A:- | S:测量使用临时合成数据库，不读用户库、不访问 B站或 VM，不代表实际服务器吞吐与端到端延迟
 local-first-metadata.md[SD8S]: F:定义本机优先的资料获取、播放与评论历史、服务器按缺失字段兜底以及本地作者统计 | R:code:client/agent/internal/library/current.go,code:client/agent/internal/scanner/metadata.go,code:docs/public-api.md | A:- | S:当前计数不混入日采样，旧缓存缺评论字段不视为零。兜底只取已有记录，Cookie 留在本机，作者播放只汇总本地已关注视频。
 performance-analysis-2026-11-18.md[SP6S]: F:记录优化前的 UP 详情吞吐与 CPU 火焰图采样，定位重复目录查询热点 | R:code:docs/detail-query-performance.md,code:docs/performance-profiling.md | A:- | S:本文保留优化前证据，未用新版本重做 VM 负载与 CPU 采样；CPU 图不能量化连接池排队与磁盘等待
