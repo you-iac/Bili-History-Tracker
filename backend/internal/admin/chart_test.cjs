@@ -1,9 +1,22 @@
 // 原生趋势图的数据边界测试，运行 node --test internal/admin/chart_test.cjs。
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {segments,summary}=require('./assets/app.js');
+const {segments,summary,selectedSeries,validSeries}=require('./assets/app.js');
 const {timeline,backlogPath,formatDuration}=require('./assets/collection.js');
 const day=86400000;
+test('拒绝损坏的指标窗口，保留上次成功图表',()=>{
+ for(const points of [null,[null],[{at:day,value:-1}],[{at:1e17,value:1}],[{at:day,value:2},{at:day,value:0}]]){
+  assert.equal(validSeries({points}),false);
+ }
+ assert.equal(validSeries({points:[]}),true);
+ assert.equal(validSeries({points:[{at:day,value:0}]}),true);
+});
+test('切换评论只使用评论采样并保留独立截断，旧服务不回退播放',()=>{
+ const data={points:[{at:day,value:42}],comments:{points:[{at:2*day,value:0}],truncated:true}};
+ assert.equal(selectedSeries(data,'views'),data);
+ assert.equal(selectedSeries(data,'comments'),data.comments);
+ assert.deepEqual(selectedSeries({points:data.points},'comments').points,[]);
+});
 test('调度统计在真实时间轴保留间隔，积压为零时仍绘制',()=>{
  const first={at:30000,success:0,failure:0,backlog:0};
  const partial={at:90000,success:2,failure:1,backlog:5};
