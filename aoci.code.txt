@@ -4,7 +4,7 @@
 .gitattributes[FV7T]: F:统一文本检出的LF换行并保留二进制自动识别 | R:- | A:- | S:AOCI按原始字节建立基线；跨平台换行改写会把整个工作树误判为陈旧。
 .gitignore[FV5T]: F:排除本机构建产物、缓存、数据库与 SQLite 旁路文件、机器绑定的主机集成目录 | R:- | A:- | S:backend 与 client 的 data、SQLite 旁路文件及 .dsh 不入库；缺忽略规则会把私人数据或本机插件提交
 AGENTS.md[SG9S]: F:规定仓库验证、分支授权、文档图示、计划归档、协作署名及AOCI治理流程 | R:code:PLANs/README.md,code:docs/architecture.md | A:- | S:提交推送部署沿用当前会话授权而非流程自动授权；验证用隔离数据。完成计划须保留原正文并修正归档链接。AOCI语义必须由模型基于当前绑定证据创作，机器合同与实时Guide优先于静态手册。
-README.md[SG7S]: F:说明服务端和 Agent 启动配置、schema 5、视频播放与评论双指标及公开接口 | R:code:backend/cmd/server/main.go,code:client/README.md,code:docs/public-api.md,code:docs/database.md | A:- | S:播放字段兼容旧接口，计数不产生内容版本。配额只驻留进程，关注作者不自动跟踪视频。
+README.md[SG7T]: F:引导用户访问公开总览、启动客户端与自建服务，介绍新投稿、趋势、版本对比和本地下载回看 | R:code:client/README.md,code:docs/public-api.md,code:docs/client-local-download.md,code:backend/cmd/server/README.md | A:- | S:8182 管理端无登录保护。下载无需关注，服务器记录评论总数，本机按条件保存的评论正文数量可能更少。
 
 ===/<repository>/PLANs/===
 2026-11-07-data-fingerprint.md[SD5T]: F:规划把B站字段投影和内容指纹职责从存储移到适配器，当前待实施 | R:code:backend/internal/storage/fingerprint.go | A:- | S:统计数和图片URL参数变化不能制造内容版本；迁移须处理旧指纹兼容。
@@ -204,7 +204,7 @@ tracker.go[DB9M]: F:执行单个目标的查询：调用 Provider 取数、计�
 README.md[SU6M]: F:说明本机工作台启动、关注及下载受理和本地回看 | R:code:docs/client-download-intake.md,code:docs/client-local-download.md | A:- | S:关闭网页仍继续处理，退出 Agent 会丢失待转入请求。已有媒体须显式整理旧文件名。
 build-windows.ps1[OV8T]: F:用内嵌图标与清单把客户端构建为 Windows amd64 单文件 GUI 程序并核验资源 | R:code:client/agent/tools/resources/main.go,code:client/agent/cmd/client/main_windows.go | A:build-windows.ps1 | S:已存在资源文件时拒绝覆盖；CGO_ENABLED=0 且关闭控制台窗口；结束前删除临时 syso 并还原环境变量
 go.mod[FV8T]: F:声明客户端 Go 模块、最低工具链和 SQLite 及 Windows 作业对象所用依赖 | R:code:client/agent/internal/download/command_windows.go,code:client/agent/internal/download/queue.go | A:- | S:Go 1.26.0，纯 Go SQLite 驱动支持关闭 CGO 的桌面构建。x/sys 为直接依赖。
-package.json[FQ8T]: F:声明客户端私有 ES 模块及 Node 语法检查和测试脚本，纳入独立本地视频、播放器与回放路由回归 | R:code:client/frontend/app.js,code:client/frontend/local-videos.js,code:client/frontend/local-player.js,code:client/frontend/local-videos.test.mjs,code:client/frontend/downloads.test.mjs | A:lint,test | S:检查和测试各自显式列出文件，新增模块及用例需分别更新清单。
+package.json[FQ8T]: F:声明客户端版本与私有 ES 模块，配置前端语法检查及下载、本地回放、趋势和关注等回归测试 | R:code:client/frontend/app.js,code:client/frontend/downloads.test.mjs,code:client/frontend/local-videos.test.mjs,code:client/frontend/trend.test.mjs | A:lint,test | S:语法检查与测试分别枚举文件，新模块和用例须分别加入对应脚本。
 
 ===/<repository>/client/agent/===
 README.md[SU6T]: F:介绍 Agent 组装、本地受保护路由、公共服务连接、后台下载与可编辑的评论选择规则 | R:code:client/agent/internal/app/runtime.go,code:client/agent/internal/download/settings.go,code:client/agent/internal/download/queue.go,code:docs/client-local-download.md | A:- | S:下载不走公共服务，快捷请求从 config.json 的 downloads 段取值，默认只保留至少 10 赞的热门前 100 条主评论和预览回复。
@@ -301,7 +301,7 @@ service.go[DB9L]: F:管理本地 Cookie 与可恢复的单个 UP 投稿扫描，
 uploads.go[IW7T]: F:为后台提供与手动扫描隔离的投稿分页，Cookie 变更使在途结果失效 | R:code:client/agent/internal/scanner/service.go,code:client/agent/internal/library/uploads.go | A:Service.UploadPage,Service.UploadsConfigured | S:手动扫描运行时让出，避免后台抢占；签名材料仅在本机复用 15 分钟；无 Cookie 时安静等待，不累积失败与退避
 
 ===/<repository>/client/agent/tools/resources/===
-main.go[XV7M]: F:生成 Windows amd64 COFF 图标与清单资源，并核验桌面发行 PE 的架构、GUI 子系统与资源 | R:code:client/agent/internal/desktop/icon.go,code:client/build-windows.ps1 | A:main | S:只用标准库，不下载资源编译器；生成文件由打包脚本临时管理并在结束时删除
+main.go[XV7M]: F:生成 Windows amd64 图标和应用清单的 COFF 资源，验证发行 PE 的架构、GUI 子系统、资源与导入库 | R:code:client/agent/internal/desktop/icon.go,code:client/build-windows.ps1 | A:main | S:清单版本在代码中独立声明。直接读取 PE 导入描述符以覆盖按序号导入的 DLL，打包结束后脚本删除临时资源。
 
 ===/<repository>/client/frontend/===
 README.md[SU6T]: F:介绍浏览器工作台、关注搜索与详情等模块分工，提供下载控制、本地视频、播放器和测试导航 | R:code:client/frontend/assets.go,code:client/frontend/library.js,code:client/frontend/downloads.js,code:client/frontend/local-videos.js,code:client/frontend/local-player.js,code:client/package.json | A:- | S:模块内嵌进 Agent，修改资源后必须重新运行或构建。详情一键入队归下载模块，本地视频和弹幕播放独立。
