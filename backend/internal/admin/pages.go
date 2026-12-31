@@ -270,16 +270,21 @@ func (s *Server) contentDetail(w http.ResponseWriter, r *http.Request) {
 		}
 		data.Changes = contentChanges(kind, previous.Payload, data.Snapshot.Payload)
 	}
-	data.Series, err = s.reader.Metrics(ctx, s.platform, kind, id, rangeDays(data.Days, 30), now)
+	days := rangeDays(data.Days, 30)
+	data.Series, err = s.reader.Metrics(ctx, s.platform, kind, id, days, now)
 	if err != nil {
 		s.renderError(w, err)
 		return
 	}
 	data.SeriesJSON = seriesJSON(data.Series)
-	lifetime, err := s.reader.Metrics(ctx, s.platform, kind, id, 0, now)
-	if err != nil {
-		s.renderError(w, err)
-		return
+	// 选择全部时间时，摘要与趋势复用同一批采样，避免重复读取两条曲线。
+	lifetime := data.Series
+	if days != 0 {
+		lifetime, err = s.reader.Metrics(ctx, s.platform, kind, id, 0, now)
+		if err != nil {
+			s.renderError(w, err)
+			return
+		}
 	}
 	if len(lifetime.Points) >= 2 {
 		first, last := lifetime.Points[0], lifetime.Points[len(lifetime.Points)-1]

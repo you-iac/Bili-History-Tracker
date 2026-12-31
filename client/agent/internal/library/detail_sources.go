@@ -138,7 +138,7 @@ func (s *Service) cachedHistoryLocked(kind, id, days string) (HistoryView, bool)
 		if f.UpdatedAt != nil {
 			checked = f.UpdatedAt.UnixMilli()
 		}
-		return HistoryView{History: remote.History{Record: remote.Record{Kind: kind, ID: id, Seq: i.Seq, ObservedAt: i.ObservedAt, Recorded: true}, Target: target, Metrics: remote.Series{Points: f.Data.Metrics.Points, Truncated: f.Data.Metrics.Truncated}}, ServerURL: f.ServerURL, CheckedAt: checked, Cached: true}, true
+		return HistoryView{History: remote.History{Record: remote.Record{Kind: kind, ID: id, Seq: i.Seq, ObservedAt: i.ObservedAt, Recorded: true}, Target: target, Metrics: f.Data.Metrics}, ServerURL: f.ServerURL, CheckedAt: checked, Cached: true}, true
 	}
 	return HistoryView{}, false
 }
@@ -225,7 +225,7 @@ func (s *Service) Current(ctx context.Context, kind, input string, refresh bool)
 		v.Available = true
 		v.Source = "platform"
 		v.Description = data.Description
-		v.Item = remote.Item{Kind: kind, ID: id, Name: data.Name, Cover: remote.NormalizeImageURL(data.Cover), Metric: data.Metric, OwnerID: data.OwnerID, OwnerName: data.OwnerName, PublishedAt: data.PublishedAt, ObservedAt: data.ObservedAt}
+		v.Item = remote.Item{Kind: kind, ID: id, Name: data.Name, Cover: remote.NormalizeImageURL(data.Cover), Metric: data.Metric, CommentCount: data.CommentCount, OwnerID: data.OwnerID, OwnerName: data.OwnerName, PublishedAt: data.PublishedAt, ObservedAt: data.ObservedAt}
 	} else {
 		v.FallbackReason = platformErr.Error()
 		fallbackCtx, stop := context.WithTimeout(ctx, 5*time.Second)

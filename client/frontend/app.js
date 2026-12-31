@@ -3,10 +3,13 @@ import {stateLabel, progress, publishedAt, rangeLabel} from './view.mjs';
 import {initLibrary} from './library.js';
 import {initHistory} from './history.js';
 import {initNewUploads} from './new-uploads.js';
+import {initDownloads} from './downloads.js';
+import {initLocalVideos} from './local-videos.js';
 import {initNavigation} from './navigation.js';
 
 const $ = id => document.getElementById(id);
 let csrf = '', connected = false, online = false, config = null, job = null;
+let transportFailures = 0;
 let offset = 0, busyAction = false, refreshSequence = 0, timer;
 const pageSize = 50;
 
@@ -29,8 +32,8 @@ async function request(path, options = {}) {
     response = await fetch(path, {credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(timeout),...options,
       headers:{...(method === 'GET' ? {} : {'Content-Type':'application/json','X-CSRF-Token':csrf}),...options.headers}});
   } catch (error) {
-    if (error.name === 'TimeoutError' || error.name === 'AbortError') throw new Error('本地操作等待超时或已取消，服务器可能仍在收尾，请稍后核对处理结果。');
-    throw new Error('无法连接本地 Agent，请确认程序仍在运行。');
+    const timeout = error.name === 'TimeoutError' || error.name === 'AbortError';
+    throw Object.assign(Error(timeout?'本地操作等待超时或已取消，请稍后核对处理结果。':'无法连接本地 Agent，请确认程序仍在运行。'),{transport:true});
   }
   if (!response.ok) {
     const error = await response.json().catch(() => null);
@@ -42,18 +45,27 @@ async function request(path, options = {}) {
   }
   return response;
 }
-async function api(path, options) { return (await request(path, options)).json(); }
+async function api(path, options) {
+  const response=await request(path,options);
+  try { return await response.json(); }
+  catch (error) { throw Object.assign(Error('本地响应未完整接收，请核对处理结果。'),{transport:true}); }
+}
 let navigation;
+const downloads=initDownloads(api,notify);
+const localVideos=initLocalVideos(api,downloads.custom);
 const libraryUI = initLibrary({api,notify,navigate:view=>navigation.navigate(view),onScan:id => {navigation.navigate('discovery');$('creator-input').value=id;setTimeout(()=>$('creator-input').focus(),0);}});
 const historyUI = initHistory({api,notify});
 const uploadsUI = initNewUploads({api,notify});
 navigation=initNavigation((view,route)=>{
+  localVideos.show(route);
   libraryUI.show(view,route).catch(error=>notify(error.message,true));
   if(view==='history')void historyUI.show();else historyUI.leave();
   if(view==='new-uploads')void uploadsUI.show();else uploadsUI.leave();
 });
 function buttons() {
-	libraryUI.setConnected(connected && online);
+  downloads.connect(connected && online);
+  localVideos.connect(connected && online);
+  libraryUI.setConnected(connected && online);
   historyUI.setConnected(connected && online,config?.configured);
   uploadsUI.setConnected(connected && online);
   const usable = connected && online && !busyAction;
@@ -129,20 +141,27 @@ async function refresh() {
   const sequence = ++refreshSequence;
   try {
     const [configuration,result] = await Promise.all([api('/api/config'),api(`/api/scan?offset=${offset}&limit=${pageSize}`)]);
-    if (sequence !== refreshSequence) return;
+    if (sequence !== refreshSequence || !connected) return;
+    transportFailures=0;
     connection('Agent 已连接', true);
     renderConfig(configuration); renderResult(result);
     libraryUI.tick().catch(()=>{});
   } catch (error) {
     if (sequence !== refreshSequence) return;
-    connection(connected ? 'Agent 连接中断' : '等待连接', false);
-    notify(error.message,true); buttons();
+    if (connected && error.transport) {
+      if (++transportFailures>=3) connection('Agent 连接中断',false);
+      else connection('Agent 连接重试中',online);
+    } else {
+      transportFailures=0;
+      notify(error.message,true);
+    }
+    buttons();
   }
   if (sequence === refreshSequence && connected) timer = setTimeout(refresh, job?.state === 'running' || job?.state === 'cancelling' ? 1200 : 4000);
 }
 async function connect(token) {
   const result = await api('/api/session', token ? {method:'POST',body:JSON.stringify({token})} : undefined);
-  csrf = result.csrf_token; connected = true; connection('Agent 已连接',true);
+  csrf = result.csrf_token; transportFailures=0; connected = true; connection('Agent 已连接',true);
   $('connect-card').hidden = true; $('connect-token').value = ''; notify(''); await refresh();await libraryUI.connect();
 }
 async function action(work) {

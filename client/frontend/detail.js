@@ -1,7 +1,7 @@
 // detail.js 将作者平台资料与服务器历史独立展示，版本/对比按需；视频详情保留兼容路径。
 // 来源、查询预算与缓存约束见 docs/client-detail-data-sources.md、docs/client-catalog.md。
 import {compactNumber,signedNumber,utcDay,snapshotChanges,followState,publishedAt,detailReadMessage} from './view.mjs';
-import {renderTrend} from './trend.mjs';
+import {renderTrend,selectTrend,renderSamples} from './trend.mjs';
 import {cardStatus} from './cards.js';
 import {snapshotImageURL} from './images.js';
 import {initCreatorVideos} from './creator-videos.js';
@@ -22,25 +22,38 @@ export function initDetail({api,notify,onAdd,onChanged,onScan,onSyncSummaries,im
     for(const el of $('detail-versions').querySelectorAll('button'))el.disabled=disabled||snapshotBusy;
     $('detail-compare').hidden=route?.kind!=='creator';$('detail-compare').disabled=disabled||snapshotBusy||selected<=1||!selectedSnapshot;
   }
+  function drawTrend(chartOnly=false){
+    if(!route||!data)return;
+    const series=selectTrend(route.kind,data.metrics,$('detail-series').value);
+    const title=series.label+'变化';
+    const model=renderTrend($('detail-chart'),series.points,title);
+    if(chartOnly)return;
+    $('detail-chart-title').textContent=title;
+    $('detail-change-label').textContent=series.label+'净变化';
+    $('detail-change').textContent=signedNumber(model.change);
+    $('detail-change').className=model.change>0?'positive':model.change<0?'negative':'';
+    $('detail-change-period').textContent=model.points.length>1?`${utcDay(model.points[0].at)} 至 ${utcDay(model.points.at(-1).at)} · UTC`:'至少需要两个有效日采样';
+    $('detail-metric-note').textContent=`${model.points.length} 个真实日采样 · UTC日期 · 缺失日期保留缺口${series.truncated?' · 已达服务器采样上限':''}`;
+    renderSamples($('detail-metrics'),model.points);
+  }
   function render(d){
     const creator=route.kind==='creator',item=d.item,local=d.local_follow;shownDays=days;
     $('detail-name').textContent=item.name||route.id;$('detail-identity').textContent=`${creator?'UID ':''}${route.id}${!creator&&item.owner_name?` · ${item.owner_name}`:''}`;
     $('detail-avatar').textContent=creator?(item.name||route.id).slice(0,1):'▷';$('detail-avatar').classList.toggle('detail-cover',!creator);$('detail-avatar').closest('section').classList.toggle('video-hero',!creator);images.show($('detail-avatar'),{kind:route.kind,id:route.id,seq:item.seq,url:item.cover||'',resolve:!creator});$('detail-record-status').textContent=creator?(historyView?cardStatus({status:historyView.target.status,tracking:historyView.target.tracking}):'服务器状态未知'):cardStatus(item);$('detail-record-status').dataset.state=(creator?historyView?.target.status:item.status)||'unknown';
     $('detail-local-state').textContent=local?`已本地关注 · ${followState(local)}`:'尚未本地关注';
     $('detail-follow').textContent=local?(local.needs_attention?'重新核对':local.pending_submission?'重试提交':'已本地关注'):'关注并跟踪';$('detail-unfollow').hidden=!local;$('detail-scan').hidden=!creator;
-    $('detail-source').textContent=creator?(currentView?.available?`${currentView.source==='platform'?'平台当前资料':`服务器最后记录 v${item.seq} · ${currentView.server_url}`} · 观测 ${date(item.observed_at)}${currentView.cached?' · 本地缓存':''}`:'当前资料暂不可获取'):`数据来自 ${d.server_url} · 最近观测 ${date(item.observed_at)}`;
+    $('detail-source').textContent=creator?(currentView?.available?`${currentView.source==='platform'?'平台当前资料':`服务器最后记录 v${item.seq} · ${currentView.server_url}`} · 观测 ${date(item.observed_at)}${currentView.cached?' · 本地缓存':''}`:'当前资料暂不可获取'):`当前资料来自 ${{bilibili:'B站','bilibili+server':'B站与服务器记录'}[item.metadata_source]||'服务器记录'} · 观测 ${date(item.metadata_at||item.observed_at)}`;
     $('detail-description').textContent=creator?(currentView?.description||''):'';
-    $('detail-record-time').textContent=creator&&historyView?`服务器最近资料观测 ${date(historyView.record.observed_at)}${historyView.cached?' · 缓存':''}`:'';
+    $('detail-record-time').textContent=creator&&historyView?`服务器最近资料观测 ${date(historyView.record.observed_at)}${historyView.cached?' · 缓存':''}`:creator?'':`历史来自 ${d.server_url||'未配置的服务器'} · ${date(item.observed_at)}${d.cached?' · 本地缓存':''}`;
     $('detail-external').href=creator?`https://space.bilibili.com/${route.id}`:`https://www.bilibili.com/video/${route.id}`;
     $('detail-metric-label').textContent=creator?'最新粉丝数':'最新播放量';$('detail-latest').textContent=compactNumber(item.metric);$('detail-latest').title=item.metric?.toLocaleString('zh-CN')||'未知';
     $('detail-version-label').textContent=creator?'服务器当前版本':'内容版本';$('detail-total-versions').textContent=creator?(historyView?(d.record?.seq?`v${d.record.seq}`:'尚未记录'):'未知'):compactNumber(d.version_total??item.seq);$('detail-published').textContent=creator?(local?'已关注':'未关注'):publishedAt(item.published_at);
     $('detail-fourth-label').textContent=creator?'个人关注状态':'视频发布时间';
-    $('detail-chart-title').textContent=creator?'粉丝数变化':'播放量变化';
-    const model=renderTrend($('detail-chart'),d.metrics?.points,creator?'粉丝数变化':'播放量变化');
-    $('detail-change').textContent=signedNumber(model.change);$('detail-change').className=model.change>0?'positive':model.change<0?'negative':'';
-    $('detail-change-period').textContent=model.points.length>1?`${utcDay(model.points[0].at)} 至 ${utcDay(model.points.at(-1).at)} · UTC`:'至少需要两个有效日采样';
-    $('detail-metric-note').textContent=`${model.points.length} 个真实日采样 · UTC日期 · 缺失日期保留缺口${d.metrics?.truncated?' · 已达服务器采样上限':''}`;
-    const rows=document.createDocumentFragment();for(const p of model.points){const row=node('tr');row.append(node('td',utcDay(p.at)),node('td',p.value.toLocaleString('zh-CN')));rows.append(row);}if(!model.points.length){const row=node('tr'),cell=node('td','暂无有效采样');cell.colSpan=2;row.append(cell);rows.append(row);}$('detail-metrics').replaceChildren(rows);
+    $('detail-comments-stat').hidden=creator;
+    $('detail-series').hidden=creator;
+    $('detail-comments').textContent=compactNumber(item.comment_count);
+    $('detail-comments').title=item.comment_count?.toLocaleString('zh-CN')||'未知';
+    drawTrend();
     const versions=document.createDocumentFragment();for(const version of d.versions||[]){const button=node('button',null,'version-button');button.type='button';button.dataset.seq=version.seq;button.append(node('strong',`v${version.seq} · ${version.seq===1?'首次记录':'内容更新'}`),node('span',date(version.at)),node('small',version.name||''));button.addEventListener('click',()=>selectSnapshot(version.seq));versions.append(button);}
     if(!d.versions?.length)versions.append(node('p','尚无可查看的完整内容版本。','empty-copy'));$('detail-versions').replaceChildren(versions);
     $('detail-version-page').textContent=creator?(versionsLoaded?`第 ${page} 页${nextBefore?' · 还有更早版本':' · 已到最早版本'}`:'展开后读取版本列表'):`第 ${page} / ${Math.max(1,Math.ceil((d.version_total||0)/(d.version_limit||10)))} 页 · ${d.version_total||0} 个版本`;
@@ -102,6 +115,7 @@ export function initDetail({api,notify,onAdd,onChanged,onScan,onSyncSummaries,im
     finally{if(token===sequence){working=false;$('detail-loading').hidden=true;controls();}}
   }
   async function act(work){if(working||!usable)return;working=true;controls();try{await work();await onChanged();}catch(error){notify(error.message,true);}finally{working=false;controls();}await load();}
+  $('detail-series').addEventListener('change',()=>drawTrend());
   $('detail-days').addEventListener('change',()=>{days=$('detail-days').value;load(false,true);});
   $('detail-refresh').addEventListener('click',()=>load(true));
   $('detail-follow').addEventListener('click',()=>act(()=>onAdd(route.kind,route.id)));
@@ -111,11 +125,11 @@ export function initDetail({api,notify,onAdd,onChanged,onScan,onSyncSummaries,im
   $('detail-history').addEventListener('toggle',()=>{if($('detail-history').open&&route?.kind==='creator')loadCreatorVersions([0]);});
   $('detail-compare').addEventListener('click',()=>selectSnapshot(selected,true));
   let chartWidth=0;
-  new ResizeObserver(()=>{const width=$('detail-chart').clientWidth;if(width&&width!==chartWidth){chartWidth=width;if(route&&data)renderTrend($('detail-chart'),data.metrics?.points,route.kind==='creator'?'粉丝数变化':'播放量变化');}}).observe($('detail-chart'));
+  new ResizeObserver(()=>{const width=$('detail-chart').clientWidth;if(width&&width!==chartWidth){chartWidth=width;drawTrend(true);}}).observe($('detail-chart'));
   return {
     setConnected(value){usable=value;videos.setConnected(value);controls();},
     tick(){return videos.tick();},
     leave(){sequence++;snapshotSequence++;versionSequence++;readController?.abort();versionController?.abort();snapshotController?.abort();versionBusy=false;snapshotBusy=false;working=false;route=null;videos.leave();},
-    async show(next){sequence++;snapshotSequence++;versionSequence++;readController?.abort();versionController?.abort();snapshotController?.abort();currentView=null;historyView=null;selectedSnapshot=null;creatorErrors={};creatorVersions=[];versionCursors=[0];nextBefore=0;versionsLoaded=false;versionBusy=false;snapshotBusy=false;working=false;route=next;videos.show(route.kind==='creator'?route.id:'');days='30';page=1;selected=0;data=null;$('detail-history').open=route.kind!=='creator';$('detail-days').value=days;$('detail-body').hidden=true;$('detail-loading').hidden=true;$('detail-error').hidden=usable;if(!usable)$('detail-error').textContent='等待连接本地 Agent，连接后可刷新资料。';$('detail-changes').replaceChildren();$('detail-snapshot').textContent='';$('detail-snapshot-title').textContent='内容变化';$('detail-snapshot-note').textContent='选择版本查看变化。';$('detail-back').href=`#${route.section}`;controls();await load();}
+    async show(next){sequence++;snapshotSequence++;versionSequence++;readController?.abort();versionController?.abort();snapshotController?.abort();currentView=null;historyView=null;selectedSnapshot=null;creatorErrors={};creatorVersions=[];versionCursors=[0];nextBefore=0;versionsLoaded=false;versionBusy=false;snapshotBusy=false;working=false;route=next;$('detail-series').value='views';videos.show(route.kind==='creator'?route.id:'');days='30';page=1;selected=0;data=null;$('detail-history').open=route.kind!=='creator';$('detail-days').value=days;$('detail-body').hidden=true;$('detail-loading').hidden=true;$('detail-error').hidden=usable;if(!usable)$('detail-error').textContent='等待连接本地 Agent，连接后可刷新资料。';$('detail-changes').replaceChildren();$('detail-snapshot').textContent='';$('detail-snapshot-title').textContent='内容变化';$('detail-snapshot-note').textContent='选择版本查看变化。';$('detail-back').href=`#${route.section}`;controls();await load();}
   };
 }

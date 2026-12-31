@@ -132,6 +132,16 @@ func New(api Platform, store Storage, pageDelay time.Duration) (*Service, error)
 	return s, nil
 }
 
+// DownloadCookie 供本机下载工作线程检查当前会话，不可返回网页或落入任务库。
+func (s *Service) DownloadCookie() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return ""
+	}
+	return s.cookie
+}
+
 func (s *Service) Config() Config {
 	s.mu.Lock()
 	defer s.mu.Unlock()

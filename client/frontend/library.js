@@ -50,7 +50,7 @@ export function initLibrary({api,notify,onScan,navigate}) {
   async function refreshOverview() {
     const sequence=++overviewSequence;
     try {const data=await post('/api/overview/refresh?summary=1');if(sequence!==overviewSequence)return;counts(data);renderOverview(data);$('overview-error').hidden=true;serverState('服务器已连接');lastRefresh=Date.now();}
-    catch(error) {if(sequence!==overviewSequence)return;$('overview-error').textContent=`${error.message} 已保留最近读取的数据，个人关注可继续使用。`;$('overview-error').className='inline-notice error';$('overview-error').hidden=false;serverState('服务器暂不可达',true);}
+    catch(error) {if(sequence!==overviewSequence)return;$('overview-error').textContent=`${error.message} 已保留最近读取的数据，个人关注可继续使用。`;$('overview-error').className='inline-notice error';$('overview-error').hidden=false;serverState('总览未更新',true);}
   }
   function context() {
     const state=views[kind],creator=kind==='creator';

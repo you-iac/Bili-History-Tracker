@@ -1,4 +1,4 @@
-// creator-videos.test.mjs 验证本页批量串行、尾项续传、失败卡片与迟到应答隔离。
+// creator-videos.test.mjs 验证本页批量关注、下载状态、本地回放入口与迟到应答隔离。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {initCreatorVideos} from './creator-videos.js';
@@ -15,9 +15,9 @@ class Element {
 }
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
 const deferred=()=>{let resolve;const promise=new Promise(a=>{resolve=a;});return {promise,resolve};};
-function harness(t,count,handler){
+function harness(t,count,handler,download){
   const originals={document:globalThis.document,window:globalThis.window,localStorage:globalThis.localStorage};
-  const elements=new Map(),calls=[],notices=[],followed=new Set(),items=Array.from({length:count},(_,i)=>({id:'BV-test-'+i,kind:'video',name:'视频 '+i}));
+  const elements=new Map(),calls=[],notices=[],followed=new Set(),downloaded=new Set(),stages={},items=Array.from({length:count},(_,i)=>({id:'BV-test-'+i,kind:'video',name:'视频 '+i}));
   const $=id=>{if(!elements.has(id))elements.set(id,new Element());return elements.get(id);};
   globalThis.document={getElementById:$,createElement:tag=>new Element(tag),createDocumentFragment:()=>new Element('fragment')};
   globalThis.window={addEventListener(){},dispatchEvent(){}};
@@ -25,6 +25,7 @@ function harness(t,count,handler){
   t.after(()=>Object.assign(globalThis,originals));
   const api=async(path,options)=>{
     calls.push({path,options});
+    if(path==='/api/downloads/quick')return download(JSON.parse(options.body),options.method);
     if(path==='/api/follows/batch'){
       const {ids,creator_id}=JSON.parse(options.body);
       assert.equal(creator_id,'123');assert.ok(ids.length>0&&ids.length<=10);
@@ -34,14 +35,96 @@ function harness(t,count,handler){
       return data;
     }
     assert.match(path,/^\/api\/creator-videos\//);
-    const visible=path.includes('scope=discovered')?items.filter(item=>!followed.has(item.id)):[];
-    return {catalog:{items:visible.slice(0,30),page:1,total:visible.length,limit:30},job:{state:'complete',count:items.length,total:items.length,message:'完成'},configured:true};
+    const visible=path.includes('scope=discovered')?items.filter(item=>!followed.has(item.id)):items.filter(item=>followed.has(item.id)).map(item=>({id:item.id,summary:item}));
+    return {download_stages:stages,catalog:{items:visible.slice(0,30),page:1,total:visible.length,limit:30},downloaded:visible.filter(item=>downloaded.has(item.id)).map(item=>item.id),job:{state:'complete',count:items.length,total:items.length,message:'完成'},configured:true};
   };
   const ui=initCreatorVideos({api,notify:(...args)=>notices.push(args),onChanged:async()=>{},images:{show(){}},onAdd:()=>assert.fail('single follow used')});
   ui.setConnected(true);
   const open=async()=>{ui.show('123');await flush();await $('creator-videos-discovered').click();await flush();};
-  return {ui,$,calls,notices,items,followed,open,batches:()=>calls.filter(c=>c.path==='/api/follows/batch').map(c=>JSON.parse(c.options.body).ids)};
+  return {ui,$,calls,notices,items,followed,downloaded,stages,open,batches:()=>calls.filter(c=>c.path==='/api/follows/batch').map(c=>JSON.parse(c.options.body).ids)};
 }
+
+test('UP 两个列表的已下载投稿直达本地回放，未下载的卡片仍可入队',async t=>{
+  const h=harness(t,3),rows=h.$('creator-videos-rows');
+  h.followed.add(h.items[0].id);
+  for(const item of h.items.slice(0,2))h.downloaded.add(item.id);
+  h.ui.show('123');await flush();
+  for(const [i,scope] of ['followed','discovered'].entries()){
+    await h.$('creator-videos-'+scope).click();await flush();
+    const link=rows.querySelector('.card-queued');
+    assert.equal(link.hidden,false);
+    assert.match(link.textContent,/已下载/);
+    assert.equal(link.href,'#local/'+h.items[i].id);
+    assert.equal(rows.querySelector('.card-download').hidden,true);
+  }
+  assert.equal(rows.querySelectorAll('.card-download')[1].hidden,false);
+  assert.ok(h.calls.every(c=>c.path.startsWith('/api/creator-videos/')));
+});
+
+test('同页轮询时已下载取代入队提示，迟到的请求不回退状态，文件移走后可以重新下载',async t=>{
+  const pending=deferred(),h=harness(t,2,null,()=>pending.promise);
+  const rows=h.$('creator-videos-rows'),link=()=>rows.querySelector('.card-queued');
+  const clock=t.mock.method(Date,'now',()=>5000);
+  await h.open();
+  const task=rows.querySelector('.card-download').click();
+  h.downloaded.add(h.items[0].id);
+  clock.mock.mockImplementation(()=>8000);
+  await h.ui.tick();
+  assert.equal(link().href,'#local/'+h.items[0].id);
+  pending.resolve({existing:false});await task;
+  assert.match(link().textContent,/已下载/);
+  h.downloaded.clear();
+  clock.mock.mockImplementation(()=>11000);
+  await h.ui.tick();
+  assert.ok(link().hidden);
+  assert.equal(rows.querySelector('.card-download').hidden,false);
+  assert.equal(h.calls.filter(c=>c.options?.method==='POST').length,1);
+});
+
+test('UP 两个列表都能按 BV 原地下载，刷新后仍防连点，不触发关注或重新扫描',async t=>{
+  const pending=deferred(),sent=[];
+  const h=harness(t,2,null,(body,method)=>{sent.push({body,method});return pending.promise;});
+  h.followed.add(h.items[0].id);
+  const rows=h.$('creator-videos-rows'),download=()=>rows.querySelector('.card-download');
+  h.ui.show('123');await flush();
+  assert.ok(download());
+  const first=download().click();
+  assert.ok(download().disabled);
+  await h.$('creator-videos-followed').click();await flush();
+  assert.ok(download().disabled);
+  download().click();
+  await h.$('creator-videos-discovered').click();await flush();
+  assert.equal(download().disabled,false);
+  const second=download().click();
+  assert.deepEqual(sent,[0,1].map(i=>({body:{BV:h.items[i].id},method:'POST'})));
+  pending.resolve({existing:false,status:'等待中'});await Promise.all([first,second]);
+  assert.equal(rows.querySelector('.card-queued').hidden,false);
+  assert.equal(rows.querySelector('.card-queued').href,'#downloads');
+  assert.equal(h.followed.size,1);
+  assert.equal(h.calls.filter(c=>c.options?.method==='POST').length,2);
+  assert.deepEqual(h.notices,[]);
+});
+
+test('下载失败只提示当前卡片，允许重试，已有任务与迟到结果独立显示',async t=>{
+  const late=deferred();let n=0;
+  const h=harness(t,2,null,async()=>{
+    if(++n===1)throw Error('请配置 Cookie');
+    if(n===2)return {existing:true,status:'已暂停'};
+    return late.promise;
+  });
+  await h.open();
+  const rows=h.$('creator-videos-rows'),buttons=()=>rows.querySelectorAll('.card-download');
+  await buttons()[0].click();
+  assert.match(rows.querySelector('.card-download-error').textContent,/Cookie/);
+  assert.equal(buttons()[0].disabled,false);
+  await buttons()[0].click();
+  assert.match(rows.querySelector('.card-queued').textContent,/已暂停/);
+  const task=buttons()[1].click();h.ui.leave();await h.open();
+  late.resolve({existing:false});await task;
+  assert.ok(rows.querySelectorAll('.card-queued').every(el=>el.hidden));
+  assert.ok(buttons().every(el=>!el.disabled));
+  assert.deepEqual(h.notices,[]);
+});
 
 test('30项只发3批，串行等待确认；重复点击无请求，期间保留进度，不显示汇总',async t=>{
   const first=deferred();const h=harness(t,30,(_ids,n)=>n===1?first.promise:undefined);await h.open();
@@ -92,4 +175,21 @@ test('离开并重新打开同一UP，旧应答不继续旧批次或污染新列
   pending.resolve({results:h.batches()[0].map(id=>({id,ok:false,error:'旧请求失败'}))});await task;
   assert.equal(h.batches().length,1);assert.equal(h.$('creator-videos-rows').querySelectorAll('.follow-error').length,0);
   assert.equal(h.$('creator-videos-follow-page').disabled,false);
+});
+
+test('UP 卡片显示受理和重试阶段，取消后可再次提交',async t=>{
+  const h=harness(t,1,null,()=>({id:'a',volatile:true,stage:'待转入'}));
+  const clock=t.mock.method(Date,'now',()=>10000);
+  await h.open();
+  const rows=h.$('creator-videos-rows'),link=()=>rows.querySelector('.card-queued');
+  await rows.querySelector('.card-download').click();
+  assert.equal(link().textContent,'待转入');
+  h.stages[h.items[0].id]={stage:'等待重试',message:'平台超时',volatile:true};
+  clock.mock.mockImplementation(()=>13000);await h.ui.tick();
+  assert.equal(link().textContent,'等待重试');
+  assert.equal(rows.querySelector('.card-download-error').textContent,'平台超时');
+  delete h.stages[h.items[0].id];
+  clock.mock.mockImplementation(()=>16000);await h.ui.tick();
+  assert.ok(link().hidden);
+  assert.equal(rows.querySelector('.card-download').hidden,false);
 });

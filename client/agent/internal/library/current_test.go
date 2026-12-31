@@ -39,7 +39,11 @@ func (s *currentStore) SaveLibrary(v any) error {
 
 func currentData(kind, id string) bilibili.Metadata {
 	metric := int64(123)
-	return bilibili.Metadata{Kind: kind, ID: id, Name: "本地 " + id, Cover: "https://i0.hdslb.com/local.jpg", Metric: &metric, OwnerID: "123", PublishedAt: time.Now().UTC().Truncate(24 * time.Hour).UnixMilli(), ObservedAt: time.Now().UnixMilli()}
+	var comments *int64
+	if kind == "video" {
+		comments = new(int64)
+	}
+	return bilibili.Metadata{CommentCount: comments, Kind: kind, ID: id, Name: "本地 " + id, Cover: "https://i0.hdslb.com/local.jpg", Metric: &metric, OwnerID: "123", PublishedAt: time.Now().UTC().Truncate(24 * time.Hour).UnixMilli(), ObservedAt: time.Now().UnixMilli()}
 }
 
 func TestLocalPageUsesOneHistoryBatchAndPersistsMetadata(t *testing.T) {
@@ -91,7 +95,7 @@ func TestLocalPageUsesOneHistoryBatchAndPersistsMetadata(t *testing.T) {
 		t.Fatal(count, err, historyCalls.Load(), localCalls.Load())
 	}
 	for _, f := range s.List("video", "", 1).Items {
-		if f.Summary == nil || f.Summary.MetadataSource != "bilibili" || f.Summary.Metric == nil || *f.Summary.Metric != 123 || f.Summary.Growth == nil || *f.Summary.Growth != -20 || !f.Pending {
+		if f.Summary == nil || f.Summary.MetadataSource != "bilibili" || f.Summary.Metric == nil || *f.Summary.Metric != 123 || f.Summary.CommentCount == nil || *f.Summary.CommentCount != 0 || f.Summary.Growth == nil || *f.Summary.Growth != -20 || !f.Pending {
 			t.Fatal(f)
 		}
 	}
@@ -200,6 +204,71 @@ func TestLocalSyncRejectsChangedFollowOrServerGeneration(t *testing.T) {
 			if change == "switch-back" && err == nil || s.state.Follows[0].Summary != nil {
 				t.Fatal("stale summary accepted", err)
 			}
+		})
+	}
+}
+
+func TestVideoCommentFallbackAndOfflineHistory(t *testing.T) {
+	const id = "BV17x411w7KC"
+	for _, missing := range []bool{false, true} {
+		t.Run(fmt.Sprintf("missing=%t", missing), func(t *testing.T) {
+			var fallbacks atomic.Int64
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch r.URL.Path {
+				case "/api/metadata/video/" + id:
+					fallbacks.Add(1)
+					w.Write([]byte(`{"item":{"kind":"video","id":"BV17x411w7KC","metric":88,"comment_count":19,"seq":1,"recorded":true}}`))
+				case "/api/history/video/" + id:
+					w.Write([]byte(`{"item":{"kind":"video","id":"BV17x411w7KC","seq":1,"recorded":true},"metrics":{"points":[{"at":1,"value":77}],"comments":{"points":[{"at":2,"value":6}],"truncated":true}}}`))
+				default:
+					t.Error(r.URL)
+				}
+			}))
+			defer server.Close()
+			platform := currentFunc(func(_ context.Context, kind, id string) (bilibili.Metadata, error) {
+				d := currentData(kind, id)
+				if missing {
+					d.CommentCount = nil
+				}
+				return d, nil
+			})
+			store := &currentStore{}
+			s, err := New(store, remote.New(nil), platform)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = s.Configure(server.URL); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = s.Add("video", id); err != nil {
+				t.Fatal(err)
+			}
+			check := func(s *Service, cached bool) {
+				t.Helper()
+				got, err := s.Detail(t.Context(), "video", id, 1, 0, "30")
+				want := int64(0)
+				if missing {
+					want = 19
+				}
+				comments := got.Metrics.Comments
+				if err != nil || got.Cached != cached || got.Item.Metric == nil || *got.Item.Metric != 123 || got.Item.CommentCount == nil || *got.Item.CommentCount != want || comments == nil || !comments.Truncated || len(comments.Points) != 1 || comments.Points[0].Value != 6 || len(got.Metrics.Points) != 1 || got.Metrics.Points[0].Value != 77 {
+					t.Fatal(got, err)
+				}
+			}
+			check(s, false)
+			if missing != (fallbacks.Load() == 1) {
+				t.Fatal("unexpected fallback", fallbacks.Load())
+			}
+			server.Close()
+			offline := currentFunc(func(context.Context, string, string) (bilibili.Metadata, error) {
+				return bilibili.Metadata{}, errors.New("offline")
+			})
+			s, err = New(store, remote.New(nil), offline)
+			if err != nil {
+				t.Fatal(err)
+			}
+			check(s, true)
 		})
 	}
 }

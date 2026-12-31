@@ -25,8 +25,9 @@ export function routeForHash(hash) {
   const scope = new URLSearchParams(query).get('scope') === 'public' ? 'public' : '';
   const kind = section === 'creators' ? 'creator' : section === 'videos' ? 'video' : '';
   const validID = kind === 'creator' ? /^[1-9]\d{0,19}$/.test(id||'') : /^BV[1-9A-HJ-NP-Za-km-z]{10}$/.test(id||'');
+  if(section==='local'&&validID&&!rest.length) return {view:'watch',kind:'video',id,scope:'',section,hash:'#local/'+id};
   if(kind&&id&&validID&&!rest.length) return {view:'detail',kind,id,scope,section,hash:`#${section}/${id}${scope?'?scope=public':''}`};
-  if(!id&&!rest.length&&['overview','creators','videos','discovery','settings','history','new-uploads'].includes(section)) return {view:section,kind,scope:'',section,hash:`#${section}`};
+  if(!id&&!rest.length&&['overview','creators','videos','discovery','settings','history','new-uploads','downloads','local'].includes(section)) return {view:section,kind,scope:'',section,hash:`#${section}`};
   return {view:'overview',kind:'',scope:'',section:'overview',hash:'#overview'};
 }
 export function viewForHash(hash) {return routeForHash(hash).view;}

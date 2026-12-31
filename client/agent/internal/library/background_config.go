@@ -3,14 +3,15 @@
 package library
 
 import (
+	"bili-history-tracker/client/agent/internal/localstate"
 	"bytes"
 	"database/sql"
 	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"sync"
+	"time"
 )
 
 //go:embed background.schema.json
@@ -57,59 +58,29 @@ func defaultBackgroundConfig() BackgroundConfig {
 	return c
 }
 
-// JSON 配置拒绝重复键，避免网页、编辑器和程序各自解释成不同值。
-func uniqueJSONKeys(d *json.Decoder) error {
-	t, err := d.Token()
-	if err != nil {
-		return err
+// PrepareConfig 在启动其他配置读写者前初始化后台参数。失败由新投稿页面提示。
+func (s *Service) PrepareConfig() {
+	cfg, _, _ := s.reloadBackground()
+	// 在下载消费者和网页启动前启用共享节流，不等待首次后台唤醒。
+	s.mu.Lock()
+	source := s.uploadSource
+	s.mu.Unlock()
+	if source != nil {
+		source.SetUploadRequestInterval(time.Duration(cfg.Scheduler.MinRequestIntervalMS) * time.Millisecond)
 	}
-	delim, ok := t.(json.Delim)
-	if !ok {
-		return nil
-	}
-	if delim == '{' {
-		seen := map[string]bool{}
-		for d.More() {
-			t, err = d.Token()
-			if err != nil {
-				return err
-			}
-			key, ok := t.(string)
-			if !ok || seen[key] {
-				return errors.New("JSON 配置存在重复字段")
-			}
-			seen[key] = true
-			if err = uniqueJSONKeys(d); err != nil {
-				return err
-			}
-		}
-	} else if delim == '[' {
-		for d.More() {
-			if err = uniqueJSONKeys(d); err != nil {
-				return err
-			}
-		}
-	} else {
-		return errors.New("JSON 配置无效")
-	}
-	_, err = d.Token()
-	return err
 }
 
 func parseBackgroundConfig(data []byte) (BackgroundConfig, error) {
-	var c BackgroundConfig
-	d := json.NewDecoder(bytes.NewReader(data))
-	if err := uniqueJSONKeys(d); err != nil {
-		return c, err
+	var cfg struct {
+		BackgroundConfig
+		Downloads json.RawMessage `json:"downloads"`
+		Help      json.RawMessage `json:"_help"`
+		Comment   json.RawMessage `json:"_comment"`
 	}
-	if _, err := d.Token(); err != io.EOF {
-		return c, errors.New("配置文件必须是单个 JSON 对象")
+	if err := localstate.DecodeConfig(data, &cfg); err != nil {
+		return BackgroundConfig{}, err
 	}
-	d = json.NewDecoder(bytes.NewReader(data))
-	d.DisallowUnknownFields()
-	if err := d.Decode(&c); err != nil {
-		return c, err
-	}
+	c := cfg.BackgroundConfig
 	if c.Version != 1 || c.Scheduler.TickSeconds < 30 || c.Scheduler.TickSeconds > 600 || c.Scheduler.MinRequestIntervalMS < 800 || c.Scheduler.MinRequestIntervalMS > 60000 || c.NewUploads.LookbackDays < 1 || c.NewUploads.LookbackDays > 90 || c.NewUploads.CheckIntervalHours < 1 || c.NewUploads.CheckIntervalHours > 720 || c.NewUploads.MaxPagesPerRound < 1 || c.NewUploads.MaxPagesPerRound > 100 {
 		return c, errors.New("配置范围无效：tick_seconds 30–600，min_request_interval_ms 800–60000，lookback_days 1–90，check_interval_hours 1–720，max_pages_per_round 1–100，version 必须为 1")
 	}
@@ -143,10 +114,16 @@ func (s *Service) reloadBackground() (BackgroundConfig, string, string) {
 			c.NewUploads.Enabled = false
 			return c, "", "无法读取配置初始化状态：" + err.Error()
 		}
-		s.uploads.configRecorded = seen != 0
-	}
-	if !s.uploads.initialized && !s.uploads.configRecorded {
-		initial, _ = json.MarshalIndent(c, "", "  ")
+		// config_seen 只标识初始化进度。1 为旧分文件版，2 为统一版，设置均在文件中。
+		s.uploads.configRecorded = seen >= 2
+		if !s.uploads.initialized {
+			switch seen {
+			case 0:
+				initial, _ = json.MarshalIndent(c, "", "  ")
+			case 1:
+				initial = []byte{}
+			}
+		}
 	}
 	data, path, err := store.BackgroundConfig(initial)
 	s.uploads.initialized = true
@@ -155,7 +132,7 @@ func (s *Service) reloadBackground() (BackgroundConfig, string, string) {
 	}
 	if err == nil && !s.uploads.configRecorded {
 		err = s.records.WithLibrary(func(db *sql.DB) error {
-			_, e := db.Exec("UPDATE uploads_runtime SET config_seen=1 WHERE id=1")
+			_, e := db.Exec("UPDATE uploads_runtime SET config_seen=2 WHERE id=1")
 			return e
 		})
 		if err == nil {

@@ -83,6 +83,72 @@ func TestBatchHistoryRejectsInvalidInput(t *testing.T) {
 	}
 }
 
+func TestVideoCommentMetrics(t *testing.T) {
+	s, store, q := dashboardServer(t)
+	seedDashboard(t, store)
+	const id = "BV17x411w7KC"
+	get := func(path string) string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		if w.Code != 200 || !json.Valid(w.Body.Bytes()) {
+			t.Fatal(path, w.Code, w.Body.String())
+		}
+		return w.Body.String()
+	}
+	if !strings.Contains(get("/api/metadata/video/"+id), `"comment_count":null`) {
+		t.Error("旧视频缺少未知评论数字段")
+	}
+	if _, err := store.DB().Exec("UPDATE videos SET comment_count=0 WHERE video_id=?", id); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/videos", "/api/metadata/video/" + id, "/api/detail/video/" + id + "/saved", "/detail/video/" + id} {
+		body := get(path)
+		if !strings.Contains(body, `"comment_count":0`) || !strings.Contains(body, `"metric":100`) {
+			t.Errorf("%s 未同时返回播放数和零评论", path)
+		}
+	}
+	for n, v := range []int64{9, 0} {
+		if err := store.RecordMetric(t.Context(), "bilibili", "video", id, "comment", time.Now().UTC().AddDate(0, 0, 2*n-2).Truncate(24*time.Hour), v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	type series struct {
+		Points   []storage.MetricPoint
+		Comments *storage.MetricSeries
+	}
+	check := func(path string, v series) {
+		t.Helper()
+		if len(v.Points) == 0 || v.Comments == nil || v.Comments.Truncated || len(v.Comments.Points) != 2 || v.Comments.Points[0].Value != 9 || v.Comments.Points[1].Value != 0 {
+			t.Errorf("%s 缺少独立序列 %+v", path, v)
+		}
+	}
+	for _, path := range []string{"/api/metrics/video/" + id, "/detail/video/" + id, "/api/history/video/" + id, "/api/detail/video/" + id} {
+		var data struct {
+			series
+			Metrics series
+		}
+		if err := json.Unmarshal([]byte(get(path+"?days=7")), &data); err != nil {
+			t.Fatal(err)
+		}
+		if strings.HasPrefix(path, "/api/metrics") {
+			check(path, data.series)
+		} else {
+			check(path, data.Metrics)
+		}
+	}
+	w := postPath(t, s, "/api/metrics/batch", `{"kind":"video","ids":["BV17x411w7KC"],"days":7,"fallback_ids":["BV17x411w7KC"]}`)
+	var res struct{ Items []series }
+	if json.Unmarshal(w.Body.Bytes(), &res) != nil || len(res.Items) != 1 || !strings.Contains(w.Body.String(), `"comment_count":0`) {
+		t.Error("批量兜底缺少评论数", w.Body.String())
+	} else {
+		check("batch", res.Items[0])
+	}
+	if strings.Contains(get("/api/metrics/creator/12345?days=7"), `"comments"`) || q.calls.Load() != 0 {
+		t.Fatal("污染作者或调用上游")
+	}
+}
+
 func TestNarrowHistoryAndSnapshot(t *testing.T) {
 	s, store, q := dashboardServer(t)
 	seedDashboard(t, store)

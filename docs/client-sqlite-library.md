@@ -51,7 +51,7 @@ Agent 使用活动数据目录中的 `library.db` 保存关注、连接/互动�
 | `upload_checks` | UP 检查身份、尝试/成功页/完整检查时间、固定扫描边界、续页和公平队列顺序；不把成功一页当成查全 |
 | `discovered_videos` | 按 BV 号去重的近期视频资料；发布时间索引；最多 100000 条，最长 90 天 |
 | `creator_video_sources` | UP 与视频来源关系，支持合作投稿去重；只在完整周期结束后清理该 UP 未再出现的关系 |
-| `uploads_runtime` | 共享冷却及配置首次初始化标记，不是用户参数；配置位于活动目录 `config/client.json` |
+| `uploads_runtime` | 共享冷却及配置初始化标记。`config_seen` 的 0、1、2 分别代表未初始化、旧分文件和统一配置已启用，用户参数保存在活动目录的 `config.json` |
 
 投稿网络查询在事务外，成功页资料、来源和断点使用同一短事务保存。名单按当前 `follows(kind=creator)` 判断，排除 `follows(kind=video)` 包括待确认记录；取消关注不会被旧在途结果恢复。实际迁移与表定义见 [uploads_schema.go](../client/agent/internal/library/uploads_schema.go)，升级失败恢复验证见 [uploads_test.go](../client/agent/internal/library/uploads_test.go)。
 

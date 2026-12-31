@@ -6,7 +6,7 @@
 |---|---|---|---|
 | 当前索引 | `creators`、`videos` | 展示、排序、调度需要的最新值 + 当前版本指针 | 每个目标一行，原地更新 |
 | 内容版本 | `creator_versions`、`video_versions` | **适配器业务快照** + 内容指纹 | 只在实际内容变化时追加 |
-| 指标采样 | `metric_samples` | 播放量、粉丝数的时间序列 | 按采样窗口追加 |
+| 指标采样 | `metric_samples` | 播放量、评论数、粉丝数的时间序列 | 按指标与 UTC 日窗口写入或更新 |
 
 核心取舍是：**快照保留目标自身的信息，指纹只覆盖稳定内容，版本仅在内容变化时写入**。视频快照保留当前视频的字段，过滤整份跨视频合集；作者资料保留完整 data。适配器在查询后准备快照，内容没变时不写版本，也不重写已有 payload。
 
@@ -17,7 +17,7 @@
 | 变化类型 | 例子 | 频率 | 存放位置 |
 |---|---|---|---|
 | 内容变化 | 标题、简介、封面、分P结构、作者昵称、签名、头像 | 极低 | 版本表（写完整快照） |
-| 计数变化 | 播放量、评论数、点赞、弹幕、收藏、粉丝数 | 每次查询都变 | 当前表整数列，原地覆盖 |
+| 计数变化 | 播放量、评论数、粉丝数 | 可随成功查询变化 | 当前表整数列，原地覆盖 |
 | 状态变化 | 可访问、受限、审核 | 低但关键 | 完整快照里保留证据，但**不参与内容指纹**；状态机后续单独设计 |
 
 如果让内容指纹覆盖接口返回的全部字段，播放量每增加一次就会产生一条版本，版本表实际变成每次查询的日志。按 1 万个视频、每天查询 4 次估算，全量记录约 1460 万行/年；而只记录真实内容变化，按每个视频每年变化 3 次估算约 3 万行/年。
@@ -91,7 +91,7 @@
 | `published_at` | INTEGER，可空 | 列表排序和游标分页的索引列，不能靠 join 版本表获得 |
 | `duration_seconds` | INTEGER | 时长筛选与展示，体积小 |
 | `view_count` | INTEGER，可空 | 最近一次成功观测的播放量，原地覆盖 |
-| `comment_count` | INTEGER，可空 | 0005 追加；成功视频观测写入当前值，并按 UTC 日记录 `metric_samples` 的 `comment` 采样；读取/展示尚未接入 |
+| `comment_count` | INTEGER，可空 | 0005 追加；成功视频观测写入当前值，并按 UTC 日记录 `metric_samples` 的 `comment` 采样；视频资料直接读取该列，历史曲线读取独立的日采样 |
 | `first_seen_at` | INTEGER | 系统首次成功取得该视频元数据的时间 |
 | `last_observed_at` | INTEGER | 最近一次成功取得该视频元数据的时间；监控调度按它找最久未检查的目标 |
 | `current_hash` | BLOB | 当前**内容指纹**，是“是否需要写版本”的唯一比较依据 |
@@ -276,21 +276,21 @@ fingerprint = SHA256("bht-content-v1\n" + canonicalJSON(projection(payload)))[0:
 | `platform` | TEXT，主键组成部分 | 平台名 |
 | `subject_type` | TEXT，主键组成部分 | `creator` 或 `video` |
 | `subject_id` | TEXT，主键组成部分 | 作者 ID 或视频 ID |
-| `metric` | TEXT，主键组成部分 | 指标名，例如 `follower`、`view`、`comment`、`like` |
+| `metric` | TEXT，主键组成部分 | 当前采集的指标为 `follower`、`view`、`comment` |
 | `sampled_at` | INTEGER，主键组成部分 | 采样窗口起点，UTC 毫秒 |
 | `value` | INTEGER | 该窗口内的观测值 |
 
-`metric` 不加枚举 `CHECK`：新增指标需要重建表，代价高于拼写错误的风险。合法值由 Go 常量约束，并在本文维护清单。
+`metric` 不加枚举 `CHECK`：新增指标需要重建表，代价高于拼写错误的风险。实际写入名称由采集路径指定，`RecordMetric` 不校验指标白名单。
 
 ### 采样规则
 
 1. **范围受控**。采样要发上游请求，受平台限流与 [PRD](PRD.md) 的 BR-04 约束。只采有订阅、最近一段时间有活动、或用户显式追踪的目标，不对全库扫描。
 2. **窗口对齐**。每天采样时写当天 UTC 零点的时间戳；`sampled_at` 是窗口起点而不是运行时刻，任务重跑或延迟启动仍落在同一窗口，`ON CONFLICT ... DO UPDATE` 保证幂等。
-3. **单写者**。采样任务只写 `metric_samples`，不写版本表，也不推进 `last_observed_at`。版本与“最近成功观测”的语义只由交互查询路径写入。
+3. **写入顺序**。[视频采集](../backend/internal/tracker/ingest.go)先保存当前资料及必要的内容版本，再逐项调用 [RecordMetric](../backend/internal/storage/repo.go)。当前值和采样分别提交，写采样失败时已保存的资料仍然有效。
 4. **失败不写**。超时、限流、解析失败都不产生行。
 5. **只采已入库目标**。目标不存在时跳过，不因采样创建当前表行。
 
-当前表的 `view_count`、`comment_count`、`follower_count` 是“最后一次任意观测的值”，用于即时展示；`metric_samples` 是“日窗口采样值”，用于曲线。两者可能不同，用途不同，不算重复。粉丝增加、播放或评论增加不产生版本，也不触发事件通知。评论数与播放量共用一条采集路径：每次成功视频观测写当前值，并用 `(platform, subject_type='video', subject_id, metric='comment', sampled_at=UTC 当天零点)` 更新当天采样。
+当前表的 `view_count`、`comment_count`、`follower_count` 是“最后一次任意观测的值”，用于即时展示；`metric_samples` 是“日窗口采样值”，用于曲线。两者可能不同，用途不同，不算重复。粉丝增加、播放或评论增加不产生版本，也不触发事件通知。评论数与播放量共用一条采集路径：每次成功视频观测写当前值，缺失的计数跳过日采样，已有采样保留。评论数已知时用 `(platform, subject_type='video', subject_id, metric='comment', sampled_at=UTC 当天零点)` 更新当天采样。
 
 ## 表结构示意图
 
@@ -598,7 +598,7 @@ PRAGMA user_version;
 
 ### 调度采集窗口
 
-[0005_collection_activity.sql](../backend/internal/storage/migrations/0005_collection_activity.sql) 除新增采集统计表外，还通过 `ALTER TABLE videos ADD COLUMN comment_count INTEGER CHECK (comment_count >= 0)` 增加视频评论数，与 `view_count` 同语义：未知为 `NULL`、真实零为 `0`，不设默认值。评论数采集已接入：成功视频观测写入 `videos.comment_count`，并按 UTC 日写入 `metric_samples` 的 `comment` 采样；读取接口和页面展示尚未实现。并入 0005 是因为该版本还未在真实服务器执行，避免为单列再迭代一个 schema 版本，后续接入不需要新增版本。
+[0005_collection_activity.sql](../backend/internal/storage/migrations/0005_collection_activity.sql) 除新增采集统计表外，还通过 `ALTER TABLE videos ADD COLUMN comment_count INTEGER CHECK (comment_count >= 0)` 增加视频评论数，与 `view_count` 同语义：未知为 `NULL`、真实零为 `0`，不设默认值。评论数采集已接入：成功视频观测写入 `videos.comment_count`，并按 UTC 日写入 `metric_samples` 的 `comment` 采样；读取时将播放和评论分为两条独立序列。并入 0005 是因为该版本还未在真实服务器执行，避免为单列再迭代一个 schema 版本，后续接入不需要新增版本。
 
 同一迁移新增 `collection_activity`，主键为 `(platform, start_at)`，以整点和半点为窗口边界。成功与失败总数按窗口合并，`observed_ms` 表示累计覆盖时长，`success_duration_ms` 累计成功目标的耗时（毫秒，失败目标不计入），平均成功耗时 = `success_duration_ms / success`。积压以同一窗口最近一次采样为末值，峰值取窗口内最大值。随写入保存进程标识，同一窗口里的同进程重试去重，正常重启后的新进程合并各自结果。每平台每天通常产生 48 个窗口。实时 30 秒桶只保存在内存中，现有目标和观测历史不参与回填。
 

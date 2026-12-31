@@ -10,11 +10,12 @@ import (
 
 // BatchMetric 只含指定目标的历史点及显式请求的资料兜底。
 type BatchMetric struct {
-	Kind      string  `json:"kind"`
-	ID        string  `json:"id"`
-	Points    []Point `json:"points"`
-	Truncated bool    `json:"truncated"`
-	Fallback  *Item   `json:"fallback,omitempty"`
+	Kind      string         `json:"kind"`
+	ID        string         `json:"id"`
+	Points    []Point        `json:"points"`
+	Truncated bool           `json:"truncated"`
+	Comments  *CommentSeries `json:"comments,omitempty"`
+	Fallback  *Item          `json:"fallback,omitempty"`
 }
 
 // MetricsBatch 请求一页7日采样，只接纳匹配ID且显式请求的资料兜底。
@@ -43,18 +44,13 @@ func (c *Client) MetricsBatch(ctx context.Context, base, kind string, ids, fallb
 	result := map[string]BatchMetric{}
 	bad := &Error{Message: "服务器批量历史响应不完整或标识不匹配。", Status: 502}
 	for _, item := range data.Items {
-		if item.Kind != kind || !requested[item.ID] || item.Points == nil {
+		if item.Kind != kind || !requested[item.ID] || !validPoints(item.Points) || !item.Comments.valid(kind) {
 			return nil, bad
 		}
 		if _, exists := result[item.ID]; exists {
 			return nil, bad
 		}
-		for index, p := range item.Points {
-			if p.At < 0 || p.Value < 0 || index > 0 && p.At <= item.Points[index-1].At {
-				return nil, bad
-			}
-		}
-		if item.Fallback != nil && (!allowedFallback[item.ID] || item.Fallback.Kind != kind || item.Fallback.ID != item.ID) {
+		if item.Fallback != nil && (!item.Fallback.validComments(kind) || !allowedFallback[item.ID] || item.Fallback.Kind != kind || item.Fallback.ID != item.ID) {
 			return nil, bad
 		}
 		result[item.ID] = item
@@ -71,7 +67,7 @@ func (c *Client) Metadata(ctx context.Context, base, kind, id string) (Item, err
 		Item Item `json:"item"`
 	}
 	err := c.call(ctx, base, "GET", "/api/metadata/"+url.PathEscape(kind)+"/"+url.PathEscape(id), nil, &data)
-	if err == nil && (data.Item.Kind != kind || data.Item.ID != id) {
+	if err == nil && (!data.Item.validComments(kind) || data.Item.Kind != kind || data.Item.ID != id) {
 		err = &Error{Message: "服务器兜底资料身份不匹配。", Status: 502}
 	}
 	return data.Item, err
@@ -91,7 +87,7 @@ func (c *Client) HistoryPage(ctx context.Context, base, kind, id string, page in
 		query.Set("seq", strconv.FormatInt(seq, 10))
 	}
 	err := c.call(ctx, base, "GET", "/api/history/"+url.PathEscape(kind)+"/"+url.PathEscape(id)+"?"+query.Encode(), nil, &data)
-	if err == nil && (data.Item.Kind != kind || data.Item.ID != id || seq > 0 && (data.SnapshotSeq != seq || len(data.Snapshot) == 0)) {
+	if err == nil && (!data.Item.validComments(kind) || data.Item.Kind != kind || data.Item.ID != id || !data.Metrics.Comments.valid(kind) || seq > 0 && (data.SnapshotSeq != seq || len(data.Snapshot) == 0)) {
 		err = &Error{Message: "服务器历史身份或版本不匹配。", Status: 502}
 	}
 	return data, err
